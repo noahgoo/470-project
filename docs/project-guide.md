@@ -1,0 +1,68 @@
+# 470 Project: Simple Guide
+
+Last updated 2026-12-02.
+
+## What the project is
+
+Two models built from BYU defense play-by-play data.
+
+1. **Part 1: Play-type predictor.** Before the snap, guess what the opponent's offense will run: inside run, outside run, dropback pass, play-action, RPO, screen or gadget.
+    - It may use only what's known before the snap: down, distance, field position, score, clock, personnel and formation.
+2. **Part 2: Defensive-call agent.** Given the situation and the Part 1 guess, suggest a defensive call.
+    - It's scored by **success rate**: how often the call kept the offense from a successful play.
+
+## The data
+
+All of it comes from Hub Pro CSV exports: 39 BYU defense games and 2,684 snaps. Each row is one play.
+
+| Season | Games | Snaps | Used for |
+|---|---|---|---|
+| 2024 | 13 | 868 | Training |
+| 2025 | 14 | 978 | Checking (validation) |
+| 2026 | 12 | 838 | Final test, run once at the end |
+
+- **Where it lives:** `data/raw/` in the project folder. Git ignores it, so it never gets committed.
+- **PFF columns:** situation, personnel, formation and what happened on the play.
+- **Staff columns:** `Play Code` (the Part 1 answer) plus `CALL`, `COVER` and `DEF Personnel` (BYU's defensive call).
+- **Not using:** 2023 games, the scouting-notes call library and opponent scouting film (for now).
+
+More detail: [data-sources.md](data-sources.md).
+
+## The steps
+
+Steps 1–3 are done. Step 4 is next.
+
+- [x] **1. Export the games** from Hub Pro (All fields, hidden columns on)
+- [x] **2. Check the data:** every game is there, with no duplicates and the tags filled in
+- [x] **3. Set up the project:** Python 3.14 + pandas, managed with `uv`. `load_raw()` reads every game into one table.
+- [ ] **4. Load and clean:** combine all the CSVs into one table
+    - Drop the coach and player comment columns
+    - Drop penalties, kneels and spikes
+    - For Part 1, keep only the columns known before the snap
+- [ ] **5. Build Part 1:** predict the play type with 3 models, trained on 2024 and checked on 2025
+    - **Baseline:** guess the most common play for that down and distance. This is the bar to beat.
+    - **Bayes net:** situation (down, distance, field zone, score/clock) → play type → personnel and formation. The CPTs are counts with add-1 smoothing.
+    - **DBN:** the same net for each play, plus a hidden "mode" (run-heavy / balanced / pass-heavy) that carries from play to play. Filter it forward through each game. Learn it with EM.
+    - Compare all 3 on accuracy and log loss
+- [ ] **6. Build Part 2:** suggest a defensive call
+    - For each situation, measure the success rate of each type of call
+    - Recommend the best one and compare it to what BYU actually called
+- [ ] **7. Final test on 2026,** run once at the end
+- [ ] **8. Write up and present,** with opponent and call names anonymized
+
+## Decisions made
+
+- **Seasons:** 2024, 2025 and 2026. 2023 was dropped.
+- **Split by season, not at random:** train on 2024, check on 2025, test on 2026. This tests the model on games it hasn't seen.
+- **Part 1 uses pre-snap info only.** Anything known after the snap would be cheating.
+- **Part 1 models:** a baseline, a Bayes net and a DBN, built by hand with pandas.
+- **Rare play codes get folded in:** for example, `QWK` (quick game) counts as a dropback pass. Kneels are dropped.
+- **No call library:** the scouting-notes call library isn't used for now.
+
+## Still to decide
+
+- [ ] **What counts as a "call" in Part 2?** BYU's call names changed in 2026, so most 2026 calls never appear in 2024–2025.
+    - Option A (recommended): PFF's charting of the defense (coverage, rushers or blitz, personnel). It's charted the same way every year.
+    - Option B: the staff's `COVER` × `DEF Personnel`.
+- [ ] **Staff OK:** check that Hub Pro data can be used for a class project, and what can be shown.
+- [ ] **2026 postseason:** add those games once they're played and tagged.

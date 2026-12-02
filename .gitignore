@@ -1,0 +1,12 @@
+# Raw exports contain real opponents/calls - never commit
+data/raw/
+*.csv
+*.xlsx
+.env
+.DS_Store
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

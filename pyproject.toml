@@ -1,0 +1,15 @@
+[project]
+name = "playcall"
+version = "0.1.0"
+description = "Predict opponent play type and suggest BYU defensive calls from Hub Pro play-by-play data"
+authors = [
+    { name = "noahgoo", email = "noahgoo10@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "pandas>=3.1.2",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.24,<0.12.0"]
+build-backend = "uv_build"
