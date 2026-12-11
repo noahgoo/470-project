@@ -40,8 +40,13 @@ Steps 1–4 are done. Step 5 is next.
     - Drops penalties that wiped out the play, 2-point tries, kneels, spikes and 1 duplicate
     - `PRESNAP_FEATURES` lists the only columns Part 1 may use
 - [ ] **5. Build Part 1:** predict the play type with 3 models, trained on 2024 and checked on 2025
-    - **Baseline:** guess the most common play for that down and distance. This is the bar to beat.
-    - **Bayes net:** situation (down, distance, field zone, score/clock) → play type → personnel and formation. The CPTs are counts with add-1 smoothing.
+    - [x] **Scoring:** `evaluate.py` gives accuracy and log loss for all 7 play types, and for run vs. pass (RPO counts as run, gadget is skipped). Guessing evenly scores a log loss of 1.946 for 7 types and 0.693 for run/pass.
+    - [x] **Baseline:** guess the most common play for that down and distance. This is the bar to beat. On 2025 it scores **44.2% accuracy and 1.510 log loss**. Run `uv run python -m playcall.baseline`.
+    - [x] **Bayes net:** down + distance → play type → backset, clock state (+ formation, with an edge backset → formation). The CPTs are counts with add-1 smoothing. Run `uv run python -m playcall.bayes_net`.
+        - Best on 2025: **47.1% accuracy, 1.437 log loss** (backset + clock), or **50.9% / 1.444** with the formation edge
+        - Run vs. pass on 2025: baseline 63.2%, Bayes net 69.8%, and **71.9%** with the formation edge
+        - Using all 11 inputs as independent children is worse than the baseline (1.833). Personnel, formation and backset overlap, so the net counts the same evidence several times and gets overconfident.
+        - The inputs were picked on 2025, so the 2025 score is a bit optimistic. 2026 is the honest check.
     - **DBN:** the same net for each play, plus a hidden "mode" (run-heavy / balanced / pass-heavy) that carries from play to play. Filter it forward through each game. Learn it with EM.
     - Compare all 3 on accuracy and log loss
 - [ ] **6. Build Part 2:** suggest a defensive call

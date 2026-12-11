@@ -1,0 +1,156 @@
+"""Part 1: Bayes net for one play.
+
+Structure:
+
+    down   distance_bucket
+        \\     /
+       PLAY TYPE
+      /   |   ... \\
+  child child ... child          (personnel, formation group, backset, field zone, ...)
+
+- Play type's parents are down and distance, the same table as the baseline.
+- Every other input is a child of play type: P(child | play type).
+- `extra_parents` adds edges between inputs, e.g. personnel -> formation group
+  makes that table P(formation group | play type, personnel).
+
+Every input is observed before the snap, so inference is exact by enumeration:
+for each of the 7 play types t,
+
+    score(t) = P(t | down, distance) * product over children of P(child | t, ...)
+
+then divide by the sum of the 7 scores. That's Bayes' rule.
+
+Run `uv run python -m playcall.bayes_net` to compare structures on 2025.
+"""
+
+import numpy as np
+import pandas as pd
+
+from playcall.clean import LABEL, PLAY_TYPES, load_plays, split
+from playcall.cpt import fit_cpt, lookup
+from playcall.evaluate import compare, confusion, score
+from playcall.features import (
+    CLOCK_STATES,
+    DISTANCE_BUCKETS,
+    FIELD_ZONES,
+    OTHER,
+    SCORE_STATES,
+    RareGrouper,
+    bucket,
+)
+
+# Columns with many raw values: rare ones are grouped into "other".
+RARE_COLUMNS = ["off_personnel", "off_formation_group", "off_formation", "backset", "rb_alignment"]
+
+# Columns with a fixed set of buckets.
+FIXED_VALUES = {
+    "down": [1, 2, 3, 4],
+    "distance_bucket": DISTANCE_BUCKETS,
+    "field_zone": FIELD_ZONES,
+    "score_state": SCORE_STATES,
+    "clock_state": CLOCK_STATES,
+    "tempo": ["normal", "up_tempo"],
+    "hash": ["L", "C", "R", OTHER],
+    "prev_run_pass": ["P", "R", "none"],
+}
+
+PLAY_TYPE_PARENTS = ["down", "distance_bucket"]
+
+
+class BayesNet:
+    def __init__(
+        self,
+        children: list[str],
+        extra_parents: dict[str, list[str]] | None = None,
+        alpha: float = 1.0,
+        min_count: int = 15,
+    ):
+        self.children = children
+        self.extra_parents = extra_parents or {}
+        self.alpha = alpha
+        self.grouper = RareGrouper(RARE_COLUMNS, min_count)
+
+    def _values(self, col: str) -> list:
+        return FIXED_VALUES[col] if col in FIXED_VALUES else self.grouper.values(col)
+
+    def _parents_of(self, child: str) -> dict[str, list]:
+        parents = {LABEL: PLAY_TYPES}
+        for p in self.extra_parents.get(child, []):
+            parents[p] = self._values(p)
+        return parents
+
+    def fit(self, train: pd.DataFrame) -> "BayesNet":
+        rows = bucket(train)
+        self.grouper.fit(rows)
+        rows = self.grouper.transform(rows).assign(**{LABEL: train[LABEL]})
+
+        self.play_type_cpt = fit_cpt(
+            rows, LABEL, PLAY_TYPES, {p: self._values(p) for p in PLAY_TYPE_PARENTS}, self.alpha
+        )
+        self.child_cpts = {
+            child: fit_cpt(rows, child, self._values(child), self._parents_of(child), self.alpha)
+            for child in self.children
+        }
+        return self
+
+    def predict_proba(self, plays: pd.DataFrame) -> pd.DataFrame:
+        rows = self.grouper.transform(bucket(plays))
+        # Work in log space: multiplying many small probabilities underflows.
+        log_score = np.log(lookup(self.play_type_cpt, rows).to_numpy())
+
+        for child, cpt in self.child_cpts.items():
+            values = list(cpt.columns)
+            col = rows[child].map(values.index).to_numpy()
+            for j, t in enumerate(PLAY_TYPES):
+                table = lookup(cpt, rows.assign(**{LABEL: t})).to_numpy()
+                log_score[:, j] += np.log(table[np.arange(len(rows)), col])
+
+        # Normalize: divide each play's 7 scores by their sum.
+        log_score -= log_score.max(axis=1, keepdims=True)
+        probs = np.exp(log_score)
+        probs /= probs.sum(axis=1, keepdims=True)
+        return pd.DataFrame(probs, index=plays.index, columns=PLAY_TYPES)
+
+
+# Structures compared on 2025.
+#
+# Adding every input as an independent child makes the net overconfident:
+# personnel, formation group, backset and RB alignment mostly carry the same
+# information, and the net counts it once per child. Inputs were therefore
+# picked greedily, one at a time, keeping each only if it lowered 2025 log
+# loss. Because they were picked on 2025, the 2025 score is a bit optimistic;
+# the 2026 test is the honest check.
+ALL_INPUTS = [
+    "field_zone", "score_state", "clock_state", "tempo", "hash", "prev_run_pass",
+    "off_personnel", "off_formation_group", "off_formation", "backset", "rb_alignment",
+]
+STRUCTURES = {
+    "all 11 inputs, independent": dict(children=ALL_INPUTS),
+    "backset + clock (picked on 2025)": dict(children=["backset", "clock_state"]),
+    "+ formation, edge backset -> formation": dict(
+        children=["backset", "clock_state", "off_formation"],
+        extra_parents={"off_formation": ["backset"]},
+        alpha=3.0,
+    ),
+}
+
+
+if __name__ == "__main__":
+    from playcall.baseline import DownDistanceBaseline
+
+    parts = split(load_plays())
+    train, val = parts["train"], parts["val"]
+
+    results = {"baseline: down + distance": score(val[LABEL], DownDistanceBaseline().fit(train).predict_proba(val))}
+    models = {}
+    for name, kwargs in STRUCTURES.items():
+        models[name] = BayesNet(**kwargs).fit(train)
+        results[name] = score(val[LABEL], models[name].predict_proba(val))
+
+    print(f"Trained on {len(train)} plays (2024), scored on {len(val)} plays (2025).\n")
+    print(compare(results).to_string())
+
+    best = min(STRUCTURES, key=lambda n: results[n]["log_loss"])
+    print(f"\nBest by log loss: {best}")
+    print("Real play type (rows) vs top guess (columns), 2025")
+    print(confusion(val[LABEL], models[best].predict_proba(val)).to_string())
