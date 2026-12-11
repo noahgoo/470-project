@@ -30,15 +30,15 @@ More detail: [data-sources.md](data-sources.md).
 
 ## The steps
 
-Steps 1–3 are done. Step 4 is next.
+Steps 1–4 are done. Step 5 is next.
 
 - [x] **1. Export the games** from Hub Pro (All fields, hidden columns on)
 - [x] **2. Check the data:** every game is there, with no duplicates and the tags filled in
 - [x] **3. Set up the project:** Python 3.14 + pandas, managed with `uv`. `load_raw()` reads every game into one table.
-- [ ] **4. Load and clean:** combine all the CSVs into one table
-    - Drop the coach and player comment columns
-    - Drop penalties, kneels and spikes
-    - For Part 1, keep only the columns known before the snap
+- [x] **4. Load and clean:** `load_plays()` gives one table of 2,486 real plays (train 809 / val 898 / test 779). Run `uv run python -m playcall.clean` for a summary.
+    - Keeps only listed columns, so coach and player comments never load
+    - Drops penalties that wiped out the play, 2-point tries, kneels, spikes and 1 duplicate
+    - `PRESNAP_FEATURES` lists the only columns Part 1 may use
 - [ ] **5. Build Part 1:** predict the play type with 3 models, trained on 2024 and checked on 2025
     - **Baseline:** guess the most common play for that down and distance. This is the bar to beat.
     - **Bayes net:** situation (down, distance, field zone, score/clock) → play type → personnel and formation. The CPTs are counts with add-1 smoothing.
@@ -56,7 +56,8 @@ Steps 1–3 are done. Step 4 is next.
 - **Split by season, not at random:** train on 2024, check on 2025, test on 2026. This tests the model on games it hasn't seen.
 - **Part 1 uses pre-snap info only.** Anything known after the snap would be cheating.
 - **Part 1 models:** a baseline, a Bayes net and a DBN, built by hand with pandas.
-- **Rare play codes get folded in:** for example, `QWK` (quick game) counts as a dropback pass. Kneels are dropped.
+- **Rare play codes get folded in:** quick game and sprint-out count as dropback passes, draw and sneak as inside runs, and option as an outside run. Kneels and QB punts are dropped.
+- **Success is computed by us:** at least 40% of the yards needed on 1st down, 60% on 2nd, and 100% on 3rd or 4th. A turnover is always a failure. PFF's own success column mixes two code systems, so it isn't used. About 44% of plays are successes.
 - **No call library:** the scouting-notes call library isn't used for now.
 
 ## Still to decide

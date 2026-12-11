@@ -10,11 +10,14 @@ Start with [docs/project-guide.md](docs/project-guide.md) for the plan and statu
 ## Commands
 
 - `uv sync`: install dependencies (Python 3.14, pandas)
-- `uv run python -c "from playcall.data import load_raw; print(load_raw().shape)"`: load every BYU game
+- `uv run python -m playcall.clean`: summary of the cleaned plays by season
+- In code: `from playcall.clean import load_plays, split, PRESNAP_FEATURES, LABEL`
 
 ## Layout
 
-- `src/playcall/`: the package. `data.py` reads and stacks the raw CSVs.
+- `src/playcall/`: the package
+    - `data.py`: `load_raw()` reads and stacks the raw CSVs
+    - `clean.py`: `load_plays()` returns one row per real scrimmage play, with clean column names. `split()` gives train/val/test by season.
 - `data/raw/`: Hub Pro exports, one CSV per game (`24_01_BYU_D_vs_<Opponent>.csv`). Gitignored.
 - `docs/`: the plan and data notes.
 
@@ -34,3 +37,7 @@ Start with [docs/project-guide.md](docs/project-guide.md) for the plan and statu
 - 4 plays have staff tags but no PFF data (blank `pff_GAMEID`): 3 in 25_01 and 1 in 25_14.
 - Use `pff_OFFFORMATIONNAME` (at snap), not `pff_STARTINGOFFFORMATIONNAME`, which is nearly empty in 26_01.
 - BYU's `CALL` names changed in 2026, and most don't match 2024–25.
+- Raw row order (`#`) isn't chronological. Sort by `pff_SORTORDER` (`sort_order`).
+- `pff_OFFSUCCESS` mixes two code systems (T/F and 1G/2A/3R). Use the computed `success` column instead.
+- `pff_PREVIOUSGAINLOSS` is blank after an incomplete pass (cleaned to 0) and holds kick yardage on a drive's first play (cleaned to NA).
+- Play 7070839 appears twice in 26_01. `clean()` drops the copy.
