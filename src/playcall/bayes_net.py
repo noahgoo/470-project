@@ -8,7 +8,8 @@ Structure:
       /   |   ... \\
   child child ... child          (personnel, formation group, backset, field zone, ...)
 
-- Play type's parents are down and distance, the same table as the baseline.
+- Play type's parents are down and distance (the baseline's table), plus any
+  `type_parents` given (e.g. field zone).
 - Every other input is a child of play type: P(child | play type).
 - `extra_parents` adds edges between inputs, e.g. personnel -> formation group
   makes that table P(formation group | play type, personnel).
@@ -64,9 +65,11 @@ class BayesNet:
         extra_parents: dict[str, list[str]] | None = None,
         alpha: float = 1.0,
         min_count: int = 15,
+        type_parents: list[str] | None = None,
     ):
         self.children = children
         self.extra_parents = extra_parents or {}
+        self.type_parents = type_parents or PLAY_TYPE_PARENTS
         self.alpha = alpha
         self.grouper = RareGrouper(RARE_COLUMNS, min_count)
 
@@ -85,7 +88,7 @@ class BayesNet:
         rows = self.grouper.transform(rows).assign(**{LABEL: train[LABEL]})
 
         self.play_type_cpt = fit_cpt(
-            rows, LABEL, PLAY_TYPES, {p: self._values(p) for p in PLAY_TYPE_PARENTS}, self.alpha
+            rows, LABEL, PLAY_TYPES, {p: self._values(p) for p in self.type_parents}, self.alpha
         )
         self.child_cpts = {
             child: fit_cpt(rows, child, self._values(child), self._parents_of(child), self.alpha)
@@ -104,17 +107,23 @@ class BayesNet:
         """
         log_lik = np.zeros((len(rows), len(PLAY_TYPES)))
         for child, cpt in self.child_cpts.items():
-            values = list(cpt.columns)
-            col = rows[child].map(values.index).to_numpy()
-            for j, t in enumerate(PLAY_TYPES):
-                table = lookup(cpt, rows.assign(**{LABEL: t})).to_numpy()
-                log_lik[:, j] += np.log(table[np.arange(len(rows)), col])
+            log_lik += child_factor(cpt, child, rows)
         return log_lik
 
     def predict_proba(self, plays: pd.DataFrame) -> pd.DataFrame:
         rows = self.rows(plays)
         log_score = np.log(lookup(self.play_type_cpt, rows).to_numpy()) + self.child_log_likelihood(rows)
         return pd.DataFrame(normalize_log(log_score), index=plays.index, columns=PLAY_TYPES)
+
+
+def child_factor(cpt: pd.DataFrame, child: str, rows: pd.DataFrame) -> np.ndarray:
+    """log P(child's value | play type t, other parents) for each play x play type t."""
+    col = rows[child].map(list(cpt.columns).index).to_numpy()
+    out = np.empty((len(rows), len(PLAY_TYPES)))
+    for j, t in enumerate(PLAY_TYPES):
+        table = lookup(cpt, rows.assign(**{LABEL: t})).to_numpy()
+        out[:, j] = np.log(table[np.arange(len(rows)), col])
+    return out
 
 
 def normalize_log(log_score: np.ndarray) -> np.ndarray:
@@ -143,6 +152,21 @@ STRUCTURES = {
         children=["backset", "clock_state", "off_formation"],
         extra_parents={"off_formation": ["backset"]},
         alpha=3.0,
+    ),
+    # Picked greedily on all P4 data (structure.py): trained on 2024, picked on
+    # P4 2025 with BYU's games left out. The edges between inputs let the net
+    # model how they overlap instead of counting the same evidence twice.
+    "picked on P4 (structure.py)": dict(
+        type_parents=["down", "distance_bucket", "field_zone"],
+        children=["backset", "off_formation", "clock_state", "score_state", "tempo"],
+        extra_parents={
+            "backset": ["down"],
+            "off_formation": ["backset"],
+            "clock_state": ["down", "prev_run_pass"],
+            "score_state": ["prev_run_pass"],
+            "tempo": ["score_state"],
+        },
+        alpha=1.0,
     ),
 }
 

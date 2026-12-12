@@ -168,7 +168,7 @@ def _play_type(row: pd.Series) -> str | None:
     return None
 
 
-def _success(df: pd.DataFrame) -> pd.Series:
+def compute_success(df: pd.DataFrame) -> pd.Series:
     """Standard success rate: gain at least 40% of the distance on 1st down,
     60% on 2nd, and 100% on 3rd or 4th. A turnover is never a success.
 
@@ -177,6 +177,32 @@ def _success(df: pd.DataFrame) -> pd.Series:
     """
     need = df["down"].map({1: 0.4, 2: 0.6, 3: 1.0, 4: 1.0}) * df["distance"]
     return (df["gain"] >= need) & (df["turnover"] != 1)
+
+
+def standardize(df: pd.DataFrame) -> pd.DataFrame:
+    """Types and fixes shared by Hub Pro and PFF API plays (see pff.py).
+
+    Expects clean column names, with text columns as strings ("" for blank).
+    """
+    df = df.copy()
+    # "11 (+Q)", "12 (**)" -> "11", "12". The suffixes are PFF annotations.
+    df["off_personnel"] = df["off_personnel"].str.replace(r"\s*\(.*\)", "", regex=True)
+    # Blank on the first play of a drive.
+    df["prev_run_pass"] = df["prev_run_pass"].replace("", "none")
+    df["prev_pass_result"] = df["prev_pass_result"].replace("", "none")
+    for col in INT_COLUMNS:
+        if col in df:
+            df[col] = pd.to_numeric(df[col], errors="coerce").astype("Int64")
+    if "epa" in df:
+        df["epa"] = pd.to_numeric(df["epa"], errors="coerce")
+    # PFF leaves prev_gain blank after an incomplete pass, throwaway or interception.
+    # On a drive's first play it holds kick yardage (e.g. 75), which isn't a gain.
+    had_prev = df["prev_run_pass"] != "none"
+    df.loc[had_prev, "prev_gain"] = df.loc[had_prev, "prev_gain"].fillna(0)
+    df.loc[~had_prev, "prev_gain"] = pd.NA
+    clock = df["clock"].str.split(":", expand=True).astype(int)
+    df["clock_seconds"] = clock[0] * 60 + clock[1]
+    return df
 
 
 def clean(raw: pd.DataFrame) -> pd.DataFrame:
@@ -192,21 +218,7 @@ def clean(raw: pd.DataFrame) -> pd.DataFrame:
     # The same play appears twice in 26_01 (identical rows).
     df = df.drop_duplicates(subset="play_id")
 
-    # "11 (+Q)", "12 (**)" -> "11", "12". The suffixes are PFF annotations.
-    df["off_personnel"] = df["off_personnel"].str.replace(r"\s*\(.*\)", "", regex=True)
-    # Blank on the first play of a drive.
-    df["prev_run_pass"] = df["prev_run_pass"].replace("", "none")
-    df["prev_pass_result"] = df["prev_pass_result"].replace("", "none")
-    for col in INT_COLUMNS:
-        df[col] = pd.to_numeric(df[col], errors="coerce").astype("Int64")
-    df["epa"] = pd.to_numeric(df["epa"], errors="coerce")
-    # PFF leaves prev_gain blank after an incomplete pass, throwaway or interception.
-    # On a drive's first play it holds kick yardage (e.g. 75), which isn't a gain.
-    had_prev = df["prev_run_pass"] != "none"
-    df.loc[had_prev, "prev_gain"] = df.loc[had_prev, "prev_gain"].fillna(0)
-    df.loc[~had_prev, "prev_gain"] = pd.NA
-    clock = df["clock"].str.split(":", expand=True).astype(int)
-    df["clock_seconds"] = clock[0] * 60 + clock[1]
+    df = standardize(df)
 
     # Keep only real scrimmage plays.
     df = df[(df["no_play"] == 0) & df["down"].between(1, 4)]
@@ -215,7 +227,7 @@ def clean(raw: pd.DataFrame) -> pd.DataFrame:
     df[LABEL] = df.apply(_play_type, axis=1)
     df = df[df[LABEL].notna()].copy()
 
-    df["success"] = _success(df)
+    df["success"] = compute_success(df)
 
     df = df.drop(columns=["clock", "no_play"])
     return df.sort_values(["season", "week", "sort_order"]).reset_index(drop=True)

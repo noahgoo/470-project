@@ -14,7 +14,9 @@ plus a hidden MODE node for the offense's current play-calling tendency
 Tables:
 - start[m]        P(Mode at a game's first play = m)
 - trans[m, m']    P(Mode(t) = m' | Mode(t-1) = m)
-- type[m, d, k, t] P(Type = t | Mode = m, down = d, distance bucket = k)
+- type[m, c, t]   P(Type = t | Mode = m, play type's parents = c), where c is
+                  one combination of the child net's play-type parents (down,
+                  distance bucket, and any others it has)
 - children: P(backset | type), etc. Same as the Bayes net. They don't depend
   on Mode, so they're learned by counting, exactly as before.
 
@@ -44,10 +46,7 @@ import pandas as pd
 from playcall.bayes_net import STRUCTURES, BayesNet, normalize_log
 from playcall.clean import LABEL, PLAY_TYPES, load_plays, split
 from playcall.evaluate import compare, score
-from playcall.features import DISTANCE_BUCKETS
 
-N_DOWNS = 4
-N_DIST = len(DISTANCE_BUCKETS)
 N_TYPES = len(PLAY_TYPES)
 
 # The Bayes net that supplies the children (formation, backset, clock).
@@ -55,9 +54,21 @@ CHILD_NET = STRUCTURES["+ formation, edge backset -> formation"]
 
 
 def _games(plays: pd.DataFrame) -> list[np.ndarray]:
-    """Row positions of each game's plays, in the order they were run."""
-    order = plays.reset_index(drop=True).sort_values(["game_id", "sort_order"])
-    return [g.index.to_numpy() for _, g in order.groupby("game_id", sort=False)]
+    """Row positions of each offense's plays in each game, in the order they were run.
+
+    One sequence per (game, offense): in PFF API data both teams' offenses share a game_id.
+    """
+    order = plays.reset_index(drop=True).sort_values(["game_id", "offense", "sort_order"])
+    return [g.index.to_numpy() for _, g in order.groupby(["game_id", "offense"], sort=False)]
+
+
+def _pad(games: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
+    """Stack the games into one (games x longest game) grid of row positions, so
+    EM can step through every game at once. Returns the grid (-1 = padding) and a mask."""
+    idx = np.full((len(games), max(len(g) for g in games)), -1)
+    for i, g in enumerate(games):
+        idx[i, : len(g)] = g
+    return idx, idx >= 0
 
 
 class DBN:
@@ -83,70 +94,84 @@ class DBN:
 
     # ---- inputs ---------------------------------------------------------
 
-    @staticmethod
-    def _indices(rows: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-        down = rows["down"].to_numpy() - 1
-        dist = rows["distance_bucket"].map(DISTANCE_BUCKETS.index).to_numpy()
-        return down, dist
+    def _combos(self, rows: pd.DataFrame) -> np.ndarray:
+        """Each play's combination of play-type parent values, as one number."""
+        code = np.zeros(len(rows), dtype=int)
+        for parent in self.net.type_parents:
+            values = self.net._values(parent)
+            code = code * len(values) + rows[parent].map(values.index).to_numpy()
+        return code
 
-    def _type_given_mode(self, down: np.ndarray, dist: np.ndarray) -> np.ndarray:
-        """P(type | mode, down, distance) for each play: shape (plays, modes, types)."""
-        return self.type_table[:, down, dist, :].transpose(1, 0, 2)
+    def _n_combos(self) -> int:
+        return int(np.prod([len(self.net._values(p)) for p in self.net.type_parents]))
+
+    def _type_given_mode(self, combo: np.ndarray) -> np.ndarray:
+        """P(type | mode, parents) for each play: shape (plays, modes, types)."""
+        return self.type_table[:, combo, :].transpose(1, 0, 2)
 
     # ---- learning (EM) --------------------------------------------------
 
-    def _forward_backward(self, emit: np.ndarray, start: np.ndarray, trans: np.ndarray):
-        """emit[t, m] = P(observed type at t | mode m). Returns gamma, xi sum, log-likelihood."""
-        n, k = emit.shape
-        fwd = np.zeros((n, k))
-        scale = np.zeros(n)
-        fwd[0] = start * emit[0]
-        scale[0] = fwd[0].sum()
-        fwd[0] /= scale[0]
-        for t in range(1, n):
-            fwd[t] = (fwd[t - 1] @ trans) * emit[t]
-            scale[t] = fwd[t].sum()
-            fwd[t] /= scale[t]
+    def _forward_backward(self, emit: np.ndarray, mask: np.ndarray):
+        """Forward-backward over every game at once.
 
-        bwd = np.ones((n, k))
-        for t in range(n - 2, -1, -1):
-            bwd[t] = trans @ (emit[t + 1] * bwd[t + 1]) / scale[t + 1]
+        emit[g, t, m] = P(observed type of game g's play t | mode m); mask marks real
+        plays (games are padded to the same length). Returns gamma[g, t, m] =
+        P(mode m at play t | the whole game), xi = expected mode-to-mode
+        transition counts, and the total log-likelihood.
+        """
+        n_games, n_steps, k = emit.shape
+        fwd = np.empty((n_games, n_steps, k))
+        scale = np.ones((n_games, n_steps))  # padding keeps scale 1, adding 0 to the log-likelihood
+        f = self.start * emit[:, 0]
+        scale[:, 0] = f.sum(axis=1)
+        fwd[:, 0] = f / scale[:, 0, None]
+        for t in range(1, n_steps):
+            on = mask[:, t]
+            f = (fwd[:, t - 1] @ self.trans) * emit[:, t]
+            scale[on, t] = f[on].sum(axis=1)
+            fwd[:, t] = np.where(on[:, None], f / scale[:, t, None], fwd[:, t - 1])
+
+        bwd = np.ones((n_games, n_steps, k))
+        for t in range(n_steps - 2, -1, -1):
+            b = (emit[:, t + 1] * bwd[:, t + 1]) @ self.trans.T / scale[:, t + 1, None]
+            bwd[:, t] = np.where(mask[:, t + 1, None], b, 1.0)
 
         gamma = fwd * bwd
-        gamma /= gamma.sum(axis=1, keepdims=True)
-        xi = np.zeros((k, k))
-        for t in range(n - 1):
-            pair = fwd[t][:, None] * trans * (emit[t + 1] * bwd[t + 1])[None, :] / scale[t + 1]
-            xi += pair / pair.sum()
+        gamma /= gamma.sum(axis=-1, keepdims=True)
+        pair = (
+            fwd[:, :-1, :, None] * self.trans
+            * (emit[:, 1:] * bwd[:, 1:])[:, :, None, :] / scale[:, 1:, None, None]
+        )
+        pair /= pair.sum(axis=(2, 3), keepdims=True)
+        xi = (pair * mask[:, 1:, None, None]).sum(axis=(0, 1))
         return gamma, xi, np.log(scale).sum()
 
-    def _em(self, games, down, dist, types, rng) -> float:
-        k, a = self.n_modes, self.alpha
-        # Start each mode as the plain down+distance table, randomly tilted so the modes differ.
-        base = np.full((N_DOWNS, N_DIST, N_TYPES), a)
-        np.add.at(base, (down, dist, types), 1)
+    def _em(self, games, combo, types, rng) -> float:
+        k, a, n_combos = self.n_modes, self.alpha, self._n_combos()
+        # Start each mode as the plain P(type | parents) table, randomly tilted so the modes differ.
+        base = np.full((n_combos, N_TYPES), a)
+        np.add.at(base, (combo, types), 1)
         base /= base.sum(axis=-1, keepdims=True)
-        tilt = rng.dirichlet(np.ones(N_TYPES), size=k)[:, None, None, :]
+        tilt = rng.dirichlet(np.ones(N_TYPES), size=k)[:, None, :]
         self.type_table = base[None] * tilt
         self.type_table /= self.type_table.sum(axis=-1, keepdims=True)
         self.start = np.full(k, 1 / k)
         self.trans = np.full((k, k), 0.1 / max(k - 1, 1)) + np.eye(k) * (0.9 - 0.1 / max(k - 1, 1))
         self.trans /= self.trans.sum(axis=1, keepdims=True)
 
+        idx, mask = _pad(games)
+        plays = idx[mask]  # row positions, in the same order as gamma[mask]
         prev = -np.inf
         for _ in range(self.max_iter):
-            emit_all = self._type_given_mode(down, dist)[np.arange(len(types)), :, types]
-            start_counts = np.full(k, a)
-            trans_counts = np.full((k, k), a)
-            type_counts = np.full((k, N_DOWNS, N_DIST, N_TYPES), a)
-            total = 0.0
-            for g in games:
-                gamma, xi, ll = self._forward_backward(emit_all[g], self.start, self.trans)
-                total += ll
-                start_counts += gamma[0]
-                trans_counts += xi
-                for m in range(k):
-                    np.add.at(type_counts[m], (down[g], dist[g], types[g]), gamma[:, m])
+            emit_all = self._type_given_mode(combo)[np.arange(len(types)), :, types]
+            emit = np.where(mask[..., None], emit_all[idx], 1.0)
+            gamma, xi, total = self._forward_backward(emit, mask)
+            start_counts = a + gamma[:, 0].sum(axis=0)
+            trans_counts = a + xi
+            type_counts = np.full((k, n_combos, N_TYPES), a)
+            weights = gamma[mask]
+            for m in range(k):
+                np.add.at(type_counts[m], (combo[plays], types[plays]), weights[:, m])
             self.start = start_counts / start_counts.sum()
             self.trans = trans_counts / trans_counts.sum(axis=1, keepdims=True)
             self.type_table = type_counts / type_counts.sum(axis=-1, keepdims=True)
@@ -158,21 +183,21 @@ class DBN:
     def fit(self, train: pd.DataFrame) -> "DBN":
         self.net = BayesNet(**self.child_net).fit(train)
         rows = self.net.rows(train).reset_index(drop=True)
-        down, dist = self._indices(rows)
+        combo = self._combos(rows)
         types = train[LABEL].map(PLAY_TYPES.index).to_numpy()
         games = _games(train)
 
         rng = np.random.default_rng(self.seed)
         best = None
         for _ in range(self.n_restarts if self.n_modes > 1 else 1):
-            ll = self._em(games, down, dist, types, rng)
+            ll = self._em(games, combo, types, rng)
             if best is None or ll > best[0]:
                 best = (ll, self.start.copy(), self.trans.copy(), self.type_table.copy())
         self.train_log_likelihood, self.start, self.trans, self.type_table = best
 
         # Name modes by how often they pass: mode 0 = most run-heavy.
         pass_cols = [PLAY_TYPES.index(t) for t in ("dropback", "play_action", "screen")]
-        pass_share = self.type_table[..., pass_cols].sum(axis=-1).mean(axis=(1, 2))
+        pass_share = self.type_table[..., pass_cols].sum(axis=-1).mean(axis=1)
         order = np.argsort(pass_share)
         self.start, self.trans = self.start[order], self.trans[np.ix_(order, order)]
         self.type_table = self.type_table[order]
@@ -183,9 +208,8 @@ class DBN:
 
     def predict_proba(self, plays: pd.DataFrame) -> pd.DataFrame:
         rows = self.net.rows(plays).reset_index(drop=True)
-        down, dist = self._indices(rows)
         child = self.net.child_log_likelihood(rows)
-        type_given_mode = self._type_given_mode(down, dist)
+        type_given_mode = self._type_given_mode(self._combos(rows))
         actual = plays[LABEL].map(PLAY_TYPES.index).to_numpy()
 
         log_score = np.zeros((len(rows), N_TYPES))

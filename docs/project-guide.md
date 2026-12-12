@@ -1,6 +1,6 @@
 # 470 Project: Simple Guide
 
-Last updated 2026-12-02.
+Last updated 2026-12-11.
 
 ## What the project is
 
@@ -13,7 +13,9 @@ Two models built from BYU defense play-by-play data.
 
 ## The data
 
-All of it comes from Hub Pro CSV exports: 39 BYU defense games and 2,684 snaps. Each row is one play.
+Two sources. Each row is one play.
+
+**1. Hub Pro CSV exports:** 39 BYU defense games, 2,684 snaps. These have the staff's tags.
 
 | Season | Games | Snaps | Used for |
 |---|---|---|---|
@@ -21,17 +23,19 @@ All of it comes from Hub Pro CSV exports: 39 BYU defense games and 2,684 snaps. 
 | 2025 | 14 | 978 | Checking (validation) |
 | 2026 | 12 | 838 | Final test, run once at the end |
 
-- **Where it lives:** `data/raw/` in the project folder. Git ignores it, so it never gets committed.
 - **PFF columns:** situation, personnel, formation and what happened on the play.
 - **Staff columns:** `Play Code` (the Part 1 answer) plus `CALL`, `COVER` and `DEF Personnel` (BYU's defensive call).
-- **PFF API (added 2026-12-11):** play-by-play for every game with a P4 team, 2024–2026. That's 1,532 games and about 172,000 snaps by P4 offenses (2024: 58,825, 2025: 58,337, 2026: 55,156). Saved in `data/raw/pff/`. Same PFF columns as Hub Pro, but no staff tags.
+
+**2. PFF API (added 2026-12-11):** play-by-play for every game with a P4 team, 2024–2026. That's 1,532 games and about 172,000 real plays by P4 offenses (2024: 58,758, 2025: 58,277, 2026: 55,100). Same PFF columns as Hub Pro, but no staff tags.
+
+- **Where it all lives:** `data/raw/` (Hub Pro) and `data/raw/pff/` (API). Git ignores both, so data never gets committed.
 - **Not using:** 2023 games and the scouting-notes call library.
 
 More detail: [data-sources.md](data-sources.md).
 
 ## The steps
 
-Steps 1–4 are done. Step 5 is next.
+Steps 1–4 are done. Step 5 is in progress.
 
 - [x] **1. Export the games** from Hub Pro (All fields, hidden columns on)
 - [x] **2. Check the data:** every game is there, with no duplicates and the tags filled in
@@ -43,21 +47,47 @@ Steps 1–4 are done. Step 5 is next.
 - [ ] **5. Build Part 1:** predict the play type with 3 models, trained on 2024 and checked on 2025
     - [x] **Scoring:** `evaluate.py` gives accuracy and log loss for all 7 play types, and for run vs. pass (RPO counts as run, gadget is skipped). Guessing evenly scores a log loss of 1.946 for 7 types and 0.693 for run/pass.
     - [x] **Baseline:** guess the most common play for that down and distance. This is the bar to beat. On 2025 it scores **44.2% accuracy and 1.510 log loss**. Run `uv run python -m playcall.baseline`.
-    - [x] **Bayes net:** down + distance → play type → backset, clock state (+ formation, with an edge backset → formation). The CPTs are counts with add-1 smoothing. Run `uv run python -m playcall.bayes_net`.
+    - [x] **Bayes net (first version, BYU games only):** down + distance → play type → backset, clock state (+ formation, with an edge backset → formation). The CPTs are counts with add-1 smoothing. Run `uv run python -m playcall.bayes_net`.
         - Best on 2025: **47.1% accuracy, 1.437 log loss** (backset + clock), or **50.9% / 1.444** with the formation edge
         - Run vs. pass on 2025: baseline 63.2%, Bayes net 69.8%, and **71.9%** with the formation edge
         - Using all 11 inputs as independent children is worse than the baseline (1.833). Personnel, formation and backset overlap, so the net counts the same evidence several times and gets overconfident.
-        - The inputs were picked on 2025, so the 2025 score is a bit optimistic. 2026 is the honest check.
-    - [x] **DBN:** the same net for each play, plus a hidden "mode" that carries from play to play. Filter it forward through each game. Learn it with EM. Run `uv run python -m playcall.dbn`.
+    - [x] **DBN (first version, BYU games only):** the same net for each play, plus a hidden "mode" that carries from play to play. Filter it forward through each game. Learn it with EM. Run `uv run python -m playcall.dbn`.
         - 2 modes on 2025 (avg of 5 seeds): **51.0% accuracy, 1.440 log loss, 71.6% run/pass**. That's a tie with the Bayes net; 3 modes is slightly worse.
         - The modes it learns are game-level, not in-game: "pass-heavy game" (52% pass) vs. "run-heavy game" (39%), and the mode almost never switches mid-game.
         - It's worse over the first 25 plays (still figuring out the opponent) and better after play 45 (1.314 vs. 1.339 log loss).
+    - [x] **Play type for PFF API games:** those games have no staff Play Code, so `pff.py` builds the label from PFF's charting (run/pass, RPO, play-action, screen flags and the run concept). Run `uv run python -m playcall.pff`.
+        - Matches the staff's label on **88.4%** of BYU plays, and run vs. pass on **98.3%**
+        - Staff call a play RPO only when the QB threw. A handed-off RPO counts as an inside or outside run.
+        - Most misses are inside vs. outside runs (power and outside zone are judgment calls) and screen vs. dropback
+    - [x] **Train on all P4 games:** `load_pff_plays()` gives the same clean table for every P4 offense (58,758 plays in 2024 vs. 808 from BYU games). Run `uv run python -m playcall.p4`.
+        - Scored on BYU's 2025 opponents (staff labels), training on all P4 instead of BYU games only:
+            - Bayes net (formation edge): log loss **1.437 → 1.332**, accuracy 51.4% → 51.2%, run/pass 71.7% → **72.5%**
+            - DBN, 2 modes: log loss **1.435 → 1.329**, accuracy 51.6% → **52.6%**, run/pass 72.5% (same)
+            - Down + distance baseline: 1.511 → 1.489
+    - [x] **Re-pick the Bayes net inputs on P4 data:** greedy search in `structure.py`. Train on P4 2024, pick on P4 2025 with BYU's games left out. Run `uv run python -m playcall.structure` (under a minute).
+        - Each round tries every one-step change (add an input, add an edge between inputs, add a parent of play type) and keeps the best. It stops when nothing helps by 0.001.
+        - Picked, in order: backset (given down), formation (given backset), clock (given down), score, field zone as a parent of play type, tempo, and one more edge
+        - Picked net: play type ← down, distance, field zone. Children: backset ← down, formation ← backset, clock ← down + previous play, score ← previous play, tempo ← score. Add-1 smoothing was best.
+        - On P4 2025: **52.7% accuracy, 1.308 log loss, 73.3% run/pass**, vs. 52.2% / 1.323 / 72.8% for the old formation-edge net. That gain is real (about 14 standard errors).
+        - On BYU 2025: 51.2% / 1.330, a tie with the old net (1.332). The difference is far smaller than the noise on 898 plays.
+        - The same net trained on BYU games only does badly (1.558). A richer net needs the bigger data.
+        - DBN on the picked net, P4 2025: 52.9% / 1.305 / 73.5%, only slightly better than the Bayes net alone
+    - [ ] **Starting belief:** start each game's DBN from the opponent's earlier games that season
     - Compare all 3 on accuracy and log loss
 - [ ] **6. Build Part 2:** suggest a defensive call
     - For each situation, measure the success rate of each type of call
     - Recommend the best one and compare it to what BYU actually called
 - [ ] **7. Final test on 2026,** run once at the end
 - [ ] **8. Write up and present,** with opponent and call names anonymized
+
+## Key findings so far
+
+- **More data mostly improved the probabilities, not the top guess.** Training on all P4 offenses dropped log loss from about 1.44 to 1.33 on BYU 2025, but accuracy stayed around 51–53%.
+- **The inputs overlap a lot.** Personnel, formation group, formation, backset and RB alignment mostly say the same thing. Treating them as independent makes the net overconfident. The fix is edges between inputs (formation given backset), not more inputs. Personnel and formation group never got picked; backset and formation already cover them.
+- **The search needed a "child plus edge" move.** Formation alone repeats backset, so adding it as a plain child never helps; formation given backset does. Without that move, the first search missed formation and picked a worse net (1.342 vs. 1.304).
+- **898 BYU plays can't tell close models apart.** One model's log loss on BYU 2025 is ±0.036, and the difference between two models is about ±0.009. Differences smaller than that are noise.
+- **The DBN's hidden mode adds little on its own.** It learns "pass-heavy game" vs. "run-heavy game", but it needs many plays to figure out which one it's in. That's why a starting belief from earlier games is the next step.
+- **The 2024 Hub Pro backset names don't match the API.** Only 75% agree (2025: 98%, 2026: 100%), with strong and weak flipped on many plays.
 
 ## Decisions made
 
@@ -68,6 +98,10 @@ Steps 1–4 are done. Step 5 is next.
 - **Rare play codes get folded in:** quick game and sprint-out count as dropback passes, draw and sneak as inside runs, and option as an outside run. Kneels and QB punts are dropped.
 - **Success is computed by us:** at least 40% of the yards needed on 1st down, 60% on 2nd, and 100% on 3rd or 4th. A turnover is always a failure. PFF's own success column mixes two code systems, so it isn't used. About 44% of plays are successes.
 - **No call library:** the scouting-notes call library isn't used for now.
+- **Train on every P4 offense, not just BYU's opponents** (2026-12-11). That's 70x more plays. The P4 plays use the PFF-rule label, since they have no staff tags.
+- **Inputs always come from the PFF API, BYU games included** (2026-12-11). Hub Pro is used only for the staff's play-type label, because the 2024 Hub Pro backset names don't match the API.
+- **Make model choices on P4 2025 with BYU's games left out** (2026-12-11). That's about 56,500 plays, precise enough to separate close models, and it keeps the BYU validation games from steering the choices. BYU 2025 (staff labels) is still reported as the real target.
+- **Main Bayes net:** the one picked on P4 data (`STRUCTURES["picked on P4 (structure.py)"]`). It's better on P4 2025 and ties on BYU 2025.
 
 ## Still to decide
 

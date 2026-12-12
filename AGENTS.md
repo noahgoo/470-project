@@ -23,6 +23,12 @@ Start with [docs/project-guide.md](docs/project-guide.md) for the plan and statu
     - PFF's limit is 100 reads/min per account, shared with everyone on it. The downloader paces itself to 1 request every 2 s and stops on a 429.
     - The API key comes from Secret Manager (`PFF_API_KEY`, project `delivernil`) at run time. Never print it or write it to disk.
     - No staff tags (`Play Code`, `CALL`, `COVER`) in PFF data; those exist only in the Hub Pro exports.
+    - `pff.py`: `load_pff_plays()` returns the same clean table as `load_plays()` for every P4 offense, with `play_type` built from PFF's post-snap charting (`play_type()`). Those charting fields are for the label only and are dropped on load.
+    - `with_staff_labels(pff_plays, hub_plays)`: BYU games with API inputs and staff labels. Use API inputs everywhere: the 2024 Hub Pro exports name backsets differently.
+    - `p4.py`: trains on all P4 offenses' 2024 plays and scores on BYU 2025 (staff labels) and P4 2025 (PFF-rule labels).
+    - `structure.py`: greedy Bayes net structure search. Picks on P4 2025 with BYU's games left out; the result is `STRUCTURES["picked on P4 (structure.py)"]` in `bayes_net.py`.
+    - Make model choices on P4 2025 (BYU games left out). BYU 2025 has only 898 plays (log loss ±0.036), too few to separate close models.
+    - In P4 data both offenses share a `game_id`; a game sequence is (`game_id`, `offense`).
 - `docs/`: the plan and data notes.
 
 ## Rules
