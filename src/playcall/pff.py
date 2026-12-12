@@ -68,6 +68,10 @@ API_COLUMNS = {
     "running_back_alignment": "rb_alignment",
     "tempo": "tempo",
     "no_huddle": "no_huddle",
+    # Offensive look, PFF API only (not in the Hub Pro exports we load)
+    "jet_or_ghost_motion": "jet_motion",  # J = jet, G = ghost; starts before the snap
+    "tight_end_alignment": "te_alignment",  # side of each TE, e.g. "L;R"; blank = no TE
+    "offensive_linemen_stance": "ol_stance",  # 2- or 3-point stance per lineman
     # Previous play (known before this snap)
     "previous_run_pass": "prev_run_pass",
     "previous_gain_loss": "prev_gain",
@@ -83,7 +87,10 @@ API_COLUMNS = {
 TEXT_COLUMNS = [
     "game_id", "play_id", "game_date", "week", "offense", "defense", "clock", "hash", "off_personnel", "off_formation",
     "off_formation_group", "backset", "rb_alignment", "prev_run_pass", "prev_pass_result",
+    "jet_motion", "te_alignment", "ol_stance",
 ]
+# Pre-snap inputs only this loader has, on top of clean.PRESNAP_FEATURES.
+PFF_ONLY_FEATURES = ["jet_motion", "te_alignment", "ol_stance"]
 
 
 def read_plays(fields: list[str], seasons=SEASONS) -> pd.DataFrame:
@@ -143,6 +150,7 @@ def load_pff_plays(seasons=SEASONS, offenses=P4_TEAMS) -> pd.DataFrame:
     df = raw.loc[keep, ["season", *API_COLUMNS, LABEL]].rename(columns=API_COLUMNS)
     df["tempo"] = df["tempo"].map({True: 1, False: 0})
     df[TEXT_COLUMNS] = df[TEXT_COLUMNS].fillna("").astype(str)
+    df[["jet_motion", "te_alignment"]] = df[["jet_motion", "te_alignment"]].replace("", "none")
     df = standardize(df)
     df["success"] = compute_success(df)
     df = df.drop(columns=["clock", "no_play"])

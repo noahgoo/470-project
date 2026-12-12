@@ -35,9 +35,14 @@ def clock_state(two_minute: pd.Series) -> pd.Series:
     return two_minute.map({0: "normal", 2: "two_minute", 4: "four_minute"}).fillna("normal")
 
 
+# Pre-snap inputs that only the PFF API loader has (pff.PFF_ONLY_FEATURES).
+# Already categories; bucket() passes them through when present.
+PFF_ONLY_INPUTS = ["jet_motion", "te_alignment", "ol_stance"]
+
+
 def bucket(plays: pd.DataFrame) -> pd.DataFrame:
-    """Every Part 1 input as a category. Uses only PRESNAP_FEATURES columns."""
-    return pd.DataFrame(
+    """Every Part 1 input as a category. Uses only pre-snap columns."""
+    out = pd.DataFrame(
         {
             "down": plays["down"].astype(int),
             "distance_bucket": distance_bucket(plays["distance"]),
@@ -55,6 +60,10 @@ def bucket(plays: pd.DataFrame) -> pd.DataFrame:
         },
         index=plays.index,
     )
+    for col in PFF_ONLY_INPUTS:
+        if col in plays:
+            out[col] = plays[col]
+    return out
 
 
 class RareGrouper:
@@ -70,14 +79,14 @@ class RareGrouper:
 
     def fit(self, buckets: pd.DataFrame) -> "RareGrouper":
         self.keep = {}
-        for col in self.columns:
+        for col in [c for c in self.columns if c in buckets]:
             counts = buckets[col].value_counts()
             self.keep[col] = sorted(counts[counts >= self.min_count].index)
         return self
 
     def transform(self, buckets: pd.DataFrame) -> pd.DataFrame:
         out = buckets.copy()
-        for col in self.columns:
+        for col in [c for c in self.columns if c in self.keep]:
             out[col] = out[col].where(out[col].isin(self.keep[col]), OTHER)
         return out
 

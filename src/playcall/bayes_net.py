@@ -35,13 +35,17 @@ from playcall.features import (
     DISTANCE_BUCKETS,
     FIELD_ZONES,
     OTHER,
+    PFF_ONLY_INPUTS,
     SCORE_STATES,
     RareGrouper,
     bucket,
 )
 
 # Columns with many raw values: rare ones are grouped into "other".
-RARE_COLUMNS = ["off_personnel", "off_formation_group", "off_formation", "backset", "rb_alignment"]
+RARE_COLUMNS = [
+    "off_personnel", "off_formation_group", "off_formation", "backset", "rb_alignment",
+    "te_alignment", "ol_stance",  # PFF API only
+]
 
 # Columns with a fixed set of buckets.
 FIXED_VALUES = {
@@ -53,6 +57,7 @@ FIXED_VALUES = {
     "tempo": ["normal", "up_tempo"],
     "hash": ["L", "C", "R", OTHER],
     "prev_run_pass": ["P", "R", "none"],
+    "jet_motion": ["none", "J", "G"],  # PFF API only: jet or ghost motion
 }
 
 PLAY_TYPE_PARENTS = ["down", "distance_bucket"]
@@ -145,6 +150,8 @@ ALL_INPUTS = [
     "field_zone", "score_state", "clock_state", "tempo", "hash", "prev_run_pass",
     "off_personnel", "off_formation_group", "off_formation", "backset", "rb_alignment",
 ]
+# Every input the PFF API loader has: ALL_INPUTS plus 3 more pre-snap fields.
+PFF_INPUTS = ALL_INPUTS + PFF_ONLY_INPUTS
 STRUCTURES = {
     "all 11 inputs, independent": dict(children=ALL_INPUTS),
     "backset + clock (picked on 2025)": dict(children=["backset", "clock_state"]),
@@ -168,7 +175,29 @@ STRUCTURES = {
         },
         alpha=1.0,
     ),
+    # Same search, with 3 more PFF-only inputs available (jet motion, TE
+    # alignment, OL stance). Needs load_pff_plays() data. OL stance wasn't picked.
+    "picked on P4, more inputs (structure.py)": dict(
+        type_parents=["down", "distance_bucket", "field_zone"],
+        children=["backset", "off_formation", "jet_motion", "clock_state", "score_state", "tempo"],
+        extra_parents={
+            "backset": ["jet_motion", "down"],
+            "off_formation": ["backset"],
+            "jet_motion": ["te_alignment"],
+            "clock_state": ["te_alignment"],
+            "score_state": ["prev_run_pass"],
+            "tempo": ["score_state"],
+        },
+        alpha=1.0,
+    ),
 }
+
+
+def needs_pff(structure: dict) -> bool:
+    """Whether a structure uses inputs only the PFF API loader has."""
+    used = set(structure.get("children", [])) | set(structure.get("type_parents", []))
+    used |= {p for ps in structure.get("extra_parents", {}).values() for p in ps}
+    return bool(used & set(PFF_ONLY_INPUTS))
 
 
 if __name__ == "__main__":
@@ -180,13 +209,15 @@ if __name__ == "__main__":
     results = {"baseline: down + distance": score(val[LABEL], DownDistanceBaseline().fit(train).predict_proba(val))}
     models = {}
     for name, kwargs in STRUCTURES.items():
+        if needs_pff(kwargs):
+            continue  # Hub Pro plays don't have the PFF-only inputs; see p4.py
         models[name] = BayesNet(**kwargs).fit(train)
         results[name] = score(val[LABEL], models[name].predict_proba(val))
 
     print(f"Trained on {len(train)} plays (2024), scored on {len(val)} plays (2025).\n")
     print(compare(results).to_string())
 
-    best = min(STRUCTURES, key=lambda n: results[n]["log_loss"])
+    best = min(models, key=lambda n: results[n]["log_loss"])
     print(f"\nBest by log loss: {best}")
     print("Real play type (rows) vs top guess (columns), 2025")
     print(confusion(val[LABEL], models[best].predict_proba(val)).to_string())

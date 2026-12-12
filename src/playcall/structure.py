@@ -28,7 +28,7 @@ import time
 import numpy as np
 import pandas as pd
 
-from playcall.bayes_net import ALL_INPUTS, PLAY_TYPE_PARENTS, BayesNet, child_factor, normalize_log
+from playcall.bayes_net import PFF_INPUTS, PLAY_TYPE_PARENTS, BayesNet, child_factor, normalize_log
 from playcall.clean import LABEL, PLAY_TYPES, load_plays
 from playcall.cpt import fit_cpt, lookup
 from playcall.evaluate import MIN_PROB
@@ -85,16 +85,16 @@ def _ancestors(node: str, parents_of: dict[str, tuple]) -> set[str]:
 
 def candidates(type_parents: tuple, children: dict[str, tuple]):
     """Every structure one change away. Yields (description, type_parents, children)."""
-    unused = [x for x in ALL_INPUTS if x not in children and x not in type_parents]
+    unused = [x for x in PFF_INPUTS if x not in children and x not in type_parents]
     parents_of = {LABEL: type_parents, **{c: (LABEL, *extra) for c, extra in children.items()}}
     for x in unused:
         yield f"add child {x}", type_parents, {**children, x: ()}
         yield f"add parent of play type {x}", (*type_parents, x), children
-        for p in ALL_INPUTS + PLAY_TYPE_PARENTS:
+        for p in PFF_INPUTS + PLAY_TYPE_PARENTS:
             if p != x:  # x is new, so it can't be an ancestor of p: no cycle possible
                 yield f"add child {x}, with edge {p} -> {x}", type_parents, {**children, x: (p,)}
     for child, extra in children.items():
-        for p in ALL_INPUTS + PLAY_TYPE_PARENTS:
+        for p in PFF_INPUTS + PLAY_TYPE_PARENTS:
             if p == child or p in extra or child in _ancestors(p, parents_of):
                 continue
             yield f"add edge {p} -> {child}", type_parents, {**children, child: (*extra, p)}

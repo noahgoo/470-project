@@ -30,7 +30,7 @@ from playcall.pff import load_pff_plays, with_staff_labels
 from playcall.pff_download import P4_TEAMS
 from playcall.team import TeamTendency
 
-NET = STRUCTURES["picked on P4 (structure.py)"]
+NET = STRUCTURES["picked on P4, more inputs (structure.py)"]
 N_MODES = 4  # best of 2, 3, 4, 6 on the pick set (1.296 / 1.297 / 1.296 / 1.296 fresh each game)
 SEEDS = range(3)
 RESTARTS = 5
