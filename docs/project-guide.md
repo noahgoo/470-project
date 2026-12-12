@@ -72,7 +72,15 @@ Steps 1–4 are done. Step 5 is in progress.
         - On BYU 2025: 51.2% / 1.330, a tie with the old net (1.332). The difference is far smaller than the noise on 898 plays.
         - The same net trained on BYU games only does badly (1.558). A richer net needs the bigger data.
         - DBN on the picked net, P4 2025: 52.9% / 1.305 / 73.5%, only slightly better than the Bayes net alone
-    - [ ] **Starting belief:** start each game's DBN from the opponent's earlier games that season
+    - [x] **Starting belief from the opponent's earlier games:** two ways, compared in `start_belief.py`. Run `uv run python -m playcall.start_belief` (about 2.5 min).
+        - **Way 1, DBN mode carry-over** (`DBN(carry_over=True)`): each offense's season is one long sequence. A second transition table, learned by EM, carries the mode from the end of one game into the next.
+            - Barely helps: 1.296 → 1.295 on the pick set (4 modes; 2, 3 and 6 modes are no better)
+            - The modes EM learns are mostly in-game situations (32% and 65% pass, which reset each game). The two that carry over have nearly the same pass share (47% and 48%). A few shared modes can't describe 68 different offenses.
+        - **Way 2, offense node** (`team.py`): the offense as a child of play type. P(offense | type) ∝ the offense's play mix ÷ the league mix. The mix is a Dirichlet posterior: the league mix worth 200 plays, plus the offense's earlier games this season, plus 0.1 × its plays from last season. Both settings were picked on the pick set.
+            - Bayes net + offense node: **1.287** on the pick set (from 1.304), the best so far. It helps in every game of the season and at every point in a game.
+            - Last season's plays help most in the offense's 1st game (1.294 → 1.285)
+            - BYU 2025: 51.6% / 1.321 / 72.3% run/pass (Bayes net alone 51.2% / 1.330)
+        - **Both together don't add up.** DBN + offense node scores 1.289–1.290, a bit worse than the Bayes net + offense node. The DBN's modes already soak up some team tendency, so adding the offense node counts it twice. The DBN does still help late in games (plays 46+: 1.157 vs. 1.168).
     - Compare all 3 on accuracy and log loss
 - [ ] **6. Build Part 2:** suggest a defensive call
     - For each situation, measure the success rate of each type of call
@@ -86,7 +94,11 @@ Steps 1–4 are done. Step 5 is in progress.
 - **The inputs overlap a lot.** Personnel, formation group, formation, backset and RB alignment mostly say the same thing. Treating them as independent makes the net overconfident. The fix is edges between inputs (formation given backset), not more inputs. Personnel and formation group never got picked; backset and formation already cover them.
 - **The search needed a "child plus edge" move.** Formation alone repeats backset, so adding it as a plain child never helps; formation given backset does. Without that move, the first search missed formation and picked a worse net (1.342 vs. 1.304).
 - **898 BYU plays can't tell close models apart.** One model's log loss on BYU 2025 is ±0.036, and the difference between two models is about ±0.009. Differences smaller than that are noise.
-- **The DBN's hidden mode adds little on its own.** It learns "pass-heavy game" vs. "run-heavy game", but it needs many plays to figure out which one it's in. That's why a starting belief from earlier games is the next step.
+- **The DBN's hidden mode adds little on its own.** With P4 data its modes are mostly in-game situations (run-heavy and pass-heavy stretches), not team styles. Carrying the mode from game to game barely helps.
+- **Knowing the opponent helps more than tracking the game.** An offense node learned from the opponent's earlier games (1.304 → 1.287) beats every DBN version (best 1.295). Even a few earlier games are enough to shift the play mix toward that team's tendencies.
+- **7-type accuracy is capped by how the plays are designed.** The top guess is almost always dropback or inside run. Play-action, RPO and screen are built to look like a base play before the snap, so they're rarely the single most likely type (each is the top guess on only 2–3% of its own plays). The probabilities still carry the signal. Bayes net + offense node, P4 2025: the real type is in the top 2 guesses 72.9% of the time and the top 3 85.0%. It's well calibrated: when it says 65%, it's right 61%, slightly overconfident.
+- **The API has pre-snap fields we haven't used yet, and some add signal beyond backset** (checked 2026-12-11, down + distance + backset + field, P4 2024 → pick set). Jet/ghost motion: 1.386 → 1.358, as much as formation adds. TE alignment: 1.375. OL stance, i.e. how many linemen are in a 3-point stance: 1.370. Personnel detail, defensive front, play clock and previous play type add little. QB identity on its own hurts (too many values).
+- **Overall progress on the pick set (P4 2025, log loss):** down + distance 1.491 → Bayes net 1.304 → + offense node 1.287. Accuracy: 45.7% → 52.8% → 53.1%. Most of the gain is in better probabilities, not a better top guess.
 - **The 2024 Hub Pro backset names don't match the API.** Only 75% agree (2025: 98%, 2026: 100%), with strong and weak flipped on many plays.
 
 ## Decisions made
@@ -102,6 +114,7 @@ Steps 1–4 are done. Step 5 is in progress.
 - **Inputs always come from the PFF API, BYU games included** (2026-12-11). Hub Pro is used only for the staff's play-type label, because the 2024 Hub Pro backset names don't match the API.
 - **Make model choices on P4 2025 with BYU's games left out** (2026-12-11). That's about 56,500 plays, precise enough to separate close models, and it keeps the BYU validation games from steering the choices. BYU 2025 (staff labels) is still reported as the real target.
 - **Main Bayes net:** the one picked on P4 data (`STRUCTURES["picked on P4 (structure.py)"]`). It's better on P4 2025 and ties on BYU 2025.
+- **Starting belief = the offense node** (2026-12-11). Settings: the league mix worth 200 plays, last season at 0.1. It's the best and simplest. The DBN's mode carry-over stays in the code as a compared alternative.
 
 ## Still to decide
 

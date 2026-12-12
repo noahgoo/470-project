@@ -14,6 +14,8 @@ plus a hidden MODE node for the offense's current play-calling tendency
 Tables:
 - start[m]        P(Mode at a game's first play = m)
 - trans[m, m']    P(Mode(t) = m' | Mode(t-1) = m)
+- trans_game[m, m'] (carry_over=True only) P(Mode at the first play of a game = m'
+                  | Mode at the last play of the offense's previous game = m)
 - type[m, c, t]   P(Type = t | Mode = m, play type's parents = c), where c is
                   one combination of the child net's play-type parents (down,
                   distance bucket, and any others it has)
@@ -35,6 +37,13 @@ Prediction (filtering) for each 2025 game, play by play:
    rule, then push it through trans for the next play.
 Only plays already run in that game are used, so nothing leaks.
 
+Starting belief (carry_over=True): each offense's season is one long sequence,
+its games in date order. Between games the mode moves through trans_game
+instead of trans, so a game's starting belief is the belief at the end of the
+offense's previous game, pushed through trans_game. EM learns trans_game just
+like trans, so the data decide how much carries over. The first game of a
+season starts from `start`. Only earlier games feed the belief, so nothing leaks.
+
 With 1 mode the DBN is exactly the Bayes net (checked in __main__).
 
 Run `uv run python -m playcall.dbn` to compare on 2025.
@@ -53,13 +62,30 @@ N_TYPES = len(PLAY_TYPES)
 CHILD_NET = STRUCTURES["+ formation, edge backset -> formation"]
 
 
-def _games(plays: pd.DataFrame) -> list[np.ndarray]:
-    """Row positions of each offense's plays in each game, in the order they were run.
+def _sequences(plays: pd.DataFrame, carry_over: bool = False) -> tuple[list[np.ndarray], np.ndarray]:
+    """Row positions of each sequence's plays, in the order they were run.
 
-    One sequence per (game, offense): in PFF API data both teams' offenses share a game_id.
+    carry_over=False: one sequence per (game, offense). In PFF API data both
+    teams' offenses share a game_id.
+    carry_over=True: one sequence per (season, offense), its games in date order.
+
+    Also returns new_game[row]: True on the first play of a game that isn't the
+    first game of its sequence (where trans_game is used instead of trans).
     """
-    order = plays.reset_index(drop=True).sort_values(["game_id", "offense", "sort_order"])
-    return [g.index.to_numpy() for _, g in order.groupby(["game_id", "offense"], sort=False)]
+    df = plays.reset_index(drop=True)
+    if carry_over:
+        order = df.sort_values(["season", "offense", "game_date", "game_id", "sort_order"])
+        groups = order.groupby(["season", "offense"], sort=False)
+    else:
+        order = df.sort_values(["game_id", "offense", "sort_order"])
+        groups = order.groupby(["game_id", "offense"], sort=False)
+    seqs = [g.index.to_numpy() for _, g in groups]
+    new_game = np.zeros(len(df), dtype=bool)
+    if carry_over:
+        game = df["game_id"].to_numpy()
+        for seq in seqs:
+            new_game[seq[1:]] = game[seq[1:]] != game[seq[:-1]]
+    return seqs, new_game
 
 
 def _pad(games: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
@@ -81,6 +107,7 @@ class DBN:
         tol: float = 1e-4,
         seed: int = 0,
         child_net: dict | None = None,
+        carry_over: bool = False,
     ):
         self.n_modes = n_modes
         # Smoothing for the start, trans and type tables. Heavier smoothing
@@ -91,6 +118,8 @@ class DBN:
         self.tol = tol
         self.seed = seed
         self.child_net = child_net or CHILD_NET
+        # Carry the belief from an offense's earlier games into its next game.
+        self.carry_over = carry_over
 
     # ---- inputs ---------------------------------------------------------
 
@@ -111,14 +140,20 @@ class DBN:
 
     # ---- learning (EM) --------------------------------------------------
 
-    def _forward_backward(self, emit: np.ndarray, mask: np.ndarray):
-        """Forward-backward over every game at once.
+    def _step_trans(self, new_game: np.ndarray) -> np.ndarray:
+        """The transition matrix into each step: trans_game at a new game, else trans."""
+        return np.where(new_game[..., None, None], self.trans_game, self.trans)
 
-        emit[g, t, m] = P(observed type of game g's play t | mode m); mask marks real
-        plays (games are padded to the same length). Returns gamma[g, t, m] =
-        P(mode m at play t | the whole game), xi = expected mode-to-mode
-        transition counts, and the total log-likelihood.
+    def _forward_backward(self, emit: np.ndarray, mask: np.ndarray, new_game: np.ndarray):
+        """Forward-backward over every sequence at once.
+
+        emit[g, t, m] = P(observed type of sequence g's play t | mode m); mask marks
+        real plays (sequences are padded to the same length); new_game marks
+        steps that start a new game. Returns gamma[g, t, m] = P(mode m at play t
+        | the whole sequence), the expected mode-to-mode transition counts within
+        games and between games, and the total log-likelihood.
         """
+        step_trans = self._step_trans(new_game)  # (sequences, steps, k, k)
         n_games, n_steps, k = emit.shape
         fwd = np.empty((n_games, n_steps, k))
         scale = np.ones((n_games, n_steps))  # padding keeps scale 1, adding 0 to the log-likelihood
@@ -127,26 +162,29 @@ class DBN:
         fwd[:, 0] = f / scale[:, 0, None]
         for t in range(1, n_steps):
             on = mask[:, t]
-            f = (fwd[:, t - 1] @ self.trans) * emit[:, t]
+            f = np.einsum("gi,gij->gj", fwd[:, t - 1], step_trans[:, t]) * emit[:, t]
             scale[on, t] = f[on].sum(axis=1)
             fwd[:, t] = np.where(on[:, None], f / scale[:, t, None], fwd[:, t - 1])
 
         bwd = np.ones((n_games, n_steps, k))
         for t in range(n_steps - 2, -1, -1):
-            b = (emit[:, t + 1] * bwd[:, t + 1]) @ self.trans.T / scale[:, t + 1, None]
+            b = np.einsum("gij,gj->gi", step_trans[:, t + 1], emit[:, t + 1] * bwd[:, t + 1]) / scale[:, t + 1, None]
             bwd[:, t] = np.where(mask[:, t + 1, None], b, 1.0)
 
         gamma = fwd * bwd
         gamma /= gamma.sum(axis=-1, keepdims=True)
         pair = (
-            fwd[:, :-1, :, None] * self.trans
+            fwd[:, :-1, :, None] * step_trans[:, 1:]
             * (emit[:, 1:] * bwd[:, 1:])[:, :, None, :] / scale[:, 1:, None, None]
         )
         pair /= pair.sum(axis=(2, 3), keepdims=True)
-        xi = (pair * mask[:, 1:, None, None]).sum(axis=(0, 1))
-        return gamma, xi, np.log(scale).sum()
+        within = (mask[:, 1:] & ~new_game[:, 1:])[..., None, None]
+        between = (mask[:, 1:] & new_game[:, 1:])[..., None, None]
+        xi = (pair * within).sum(axis=(0, 1))
+        xi_game = (pair * between).sum(axis=(0, 1))
+        return gamma, xi, xi_game, np.log(scale).sum()
 
-    def _em(self, games, combo, types, rng) -> float:
+    def _em(self, seqs, new_game_rows, combo, types, rng) -> float:
         k, a, n_combos = self.n_modes, self.alpha, self._n_combos()
         # Start each mode as the plain P(type | parents) table, randomly tilted so the modes differ.
         base = np.full((n_combos, N_TYPES), a)
@@ -158,14 +196,17 @@ class DBN:
         self.start = np.full(k, 1 / k)
         self.trans = np.full((k, k), 0.1 / max(k - 1, 1)) + np.eye(k) * (0.9 - 0.1 / max(k - 1, 1))
         self.trans /= self.trans.sum(axis=1, keepdims=True)
+        self.trans_game = np.full((k, k), 0.5 / max(k - 1, 1)) + np.eye(k) * (0.5 - 0.5 / max(k - 1, 1))
+        self.trans_game /= self.trans_game.sum(axis=1, keepdims=True)
 
-        idx, mask = _pad(games)
+        idx, mask = _pad(seqs)
+        new_game = new_game_rows[idx] & mask
         plays = idx[mask]  # row positions, in the same order as gamma[mask]
         prev = -np.inf
         for _ in range(self.max_iter):
             emit_all = self._type_given_mode(combo)[np.arange(len(types)), :, types]
             emit = np.where(mask[..., None], emit_all[idx], 1.0)
-            gamma, xi, total = self._forward_backward(emit, mask)
+            gamma, xi, xi_game, total = self._forward_backward(emit, mask, new_game)
             start_counts = a + gamma[:, 0].sum(axis=0)
             trans_counts = a + xi
             type_counts = np.full((k, n_combos, N_TYPES), a)
@@ -174,6 +215,8 @@ class DBN:
                 np.add.at(type_counts[m], (combo[plays], types[plays]), weights[:, m])
             self.start = start_counts / start_counts.sum()
             self.trans = trans_counts / trans_counts.sum(axis=1, keepdims=True)
+            if self.carry_over:
+                self.trans_game = (a + xi_game) / (a + xi_game).sum(axis=1, keepdims=True)
             self.type_table = type_counts / type_counts.sum(axis=-1, keepdims=True)
             if total - prev < self.tol:
                 break
@@ -185,21 +228,22 @@ class DBN:
         rows = self.net.rows(train).reset_index(drop=True)
         combo = self._combos(rows)
         types = train[LABEL].map(PLAY_TYPES.index).to_numpy()
-        games = _games(train)
+        seqs, new_game = _sequences(train, self.carry_over)
 
         rng = np.random.default_rng(self.seed)
         best = None
         for _ in range(self.n_restarts if self.n_modes > 1 else 1):
-            ll = self._em(games, combo, types, rng)
+            ll = self._em(seqs, new_game, combo, types, rng)
             if best is None or ll > best[0]:
-                best = (ll, self.start.copy(), self.trans.copy(), self.type_table.copy())
-        self.train_log_likelihood, self.start, self.trans, self.type_table = best
+                best = (ll, self.start.copy(), self.trans.copy(), self.trans_game.copy(), self.type_table.copy())
+        self.train_log_likelihood, self.start, self.trans, self.trans_game, self.type_table = best
 
         # Name modes by how often they pass: mode 0 = most run-heavy.
         pass_cols = [PLAY_TYPES.index(t) for t in ("dropback", "play_action", "screen")]
         pass_share = self.type_table[..., pass_cols].sum(axis=-1).mean(axis=1)
         order = np.argsort(pass_share)
         self.start, self.trans = self.start[order], self.trans[np.ix_(order, order)]
+        self.trans_game = self.trans_game[np.ix_(order, order)]
         self.type_table = self.type_table[order]
         self.mode_pass_share = pass_share[order]
         return self
@@ -207,20 +251,26 @@ class DBN:
     # ---- prediction (filtering) -----------------------------------------
 
     def predict_proba(self, plays: pd.DataFrame) -> pd.DataFrame:
+        """Filter forward through each sequence. With carry_over, pass every play
+        of the offense's season so far (not just the games being scored): the
+        earlier games build the starting belief."""
         rows = self.net.rows(plays).reset_index(drop=True)
         child = self.net.child_log_likelihood(rows)
         type_given_mode = self._type_given_mode(self._combos(rows))
         actual = plays[LABEL].map(PLAY_TYPES.index).to_numpy()
 
         log_score = np.zeros((len(rows), N_TYPES))
-        for g in _games(plays):
+        seqs, new_game = _sequences(plays, self.carry_over)
+        for seq in seqs:
             belief = self.start
-            for i in g:
-                prior = belief @ type_given_mode[i]           # P(type | plays so far, down, distance)
+            for j, i in enumerate(seq):
+                if j > 0:  # step forward in time: to the next play, or into the next game
+                    belief = post @ (self.trans_game if new_game[i] else self.trans)
+                prior = belief @ type_given_mode[i]           # P(type | plays so far, parents)
                 log_score[i] = np.log(prior) + child[i]
-                # After the snap: Bayes' rule on the real play type, then step forward in time.
-                belief = belief * type_given_mode[i][:, actual[i]]
-                belief = (belief / belief.sum()) @ self.trans
+                # After the snap: Bayes' rule on the real play type.
+                post = belief * type_given_mode[i][:, actual[i]]
+                post = post / post.sum()
         return pd.DataFrame(normalize_log(log_score), index=plays.index, columns=PLAY_TYPES)
 
 
