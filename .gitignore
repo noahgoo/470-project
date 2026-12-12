@@ -10,3 +10,6 @@ data/raw/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Personal time log - keep local
+docs/work-log.md
