@@ -93,23 +93,35 @@ class BayesNet:
         }
         return self
 
-    def predict_proba(self, plays: pd.DataFrame) -> pd.DataFrame:
-        rows = self.grouper.transform(bucket(plays))
-        # Work in log space: multiplying many small probabilities underflows.
-        log_score = np.log(lookup(self.play_type_cpt, rows).to_numpy())
+    def rows(self, plays: pd.DataFrame) -> pd.DataFrame:
+        """The plays' inputs, bucketed and with rare values grouped."""
+        return self.grouper.transform(bucket(plays))
 
+    def child_log_likelihood(self, rows: pd.DataFrame) -> np.ndarray:
+        """log of product over children of P(child | play type, ...), for each play x play type.
+
+        Work in log space: multiplying many small probabilities underflows.
+        """
+        log_lik = np.zeros((len(rows), len(PLAY_TYPES)))
         for child, cpt in self.child_cpts.items():
             values = list(cpt.columns)
             col = rows[child].map(values.index).to_numpy()
             for j, t in enumerate(PLAY_TYPES):
                 table = lookup(cpt, rows.assign(**{LABEL: t})).to_numpy()
-                log_score[:, j] += np.log(table[np.arange(len(rows)), col])
+                log_lik[:, j] += np.log(table[np.arange(len(rows)), col])
+        return log_lik
 
-        # Normalize: divide each play's 7 scores by their sum.
-        log_score -= log_score.max(axis=1, keepdims=True)
-        probs = np.exp(log_score)
-        probs /= probs.sum(axis=1, keepdims=True)
-        return pd.DataFrame(probs, index=plays.index, columns=PLAY_TYPES)
+    def predict_proba(self, plays: pd.DataFrame) -> pd.DataFrame:
+        rows = self.rows(plays)
+        log_score = np.log(lookup(self.play_type_cpt, rows).to_numpy()) + self.child_log_likelihood(rows)
+        return pd.DataFrame(normalize_log(log_score), index=plays.index, columns=PLAY_TYPES)
+
+
+def normalize_log(log_score: np.ndarray) -> np.ndarray:
+    """Turn each row of log scores into probabilities that sum to 1."""
+    log_score = log_score - log_score.max(axis=1, keepdims=True)
+    probs = np.exp(log_score)
+    return probs / probs.sum(axis=1, keepdims=True)
 
 
 # Structures compared on 2025.

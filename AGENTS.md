@@ -19,6 +19,10 @@ Start with [docs/project-guide.md](docs/project-guide.md) for the plan and statu
     - `data.py`: `load_raw()` reads and stacks the raw CSVs
     - `clean.py`: `load_plays()` returns one row per real scrimmage play, with clean column names. `split()` gives train/val/test by season.
 - `data/raw/`: Hub Pro exports, one CSV per game (`24_01_BYU_D_vs_<Opponent>.csv`). Gitignored.
+- `data/raw/pff/<season>/<game_id>.json.gz`: PFF API play-by-play for every game with a P4 team, 2024–2026 (1,532 games). `uv run python -m playcall.pff_download` fetches anything missing. Gitignored.
+    - PFF's limit is 100 reads/min per account, shared with everyone on it. The downloader paces itself to 1 request every 2 s and stops on a 429.
+    - The API key comes from Secret Manager (`PFF_API_KEY`, project `delivernil`) at run time. Never print it or write it to disk.
+    - No staff tags (`Play Code`, `CALL`, `COVER`) in PFF data; those exist only in the Hub Pro exports.
 - `docs/`: the plan and data notes.
 
 ## Rules

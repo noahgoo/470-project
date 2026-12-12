@@ -24,7 +24,8 @@ All of it comes from Hub Pro CSV exports: 39 BYU defense games and 2,684 snaps. 
 - **Where it lives:** `data/raw/` in the project folder. Git ignores it, so it never gets committed.
 - **PFF columns:** situation, personnel, formation and what happened on the play.
 - **Staff columns:** `Play Code` (the Part 1 answer) plus `CALL`, `COVER` and `DEF Personnel` (BYU's defensive call).
-- **Not using:** 2023 games, the scouting-notes call library and opponent scouting film (for now).
+- **PFF API (added 2026-12-11):** play-by-play for every game with a P4 team, 2024–2026. That's 1,532 games and about 172,000 snaps by P4 offenses (2024: 58,825, 2025: 58,337, 2026: 55,156). Saved in `data/raw/pff/`. Same PFF columns as Hub Pro, but no staff tags.
+- **Not using:** 2023 games and the scouting-notes call library.
 
 More detail: [data-sources.md](data-sources.md).
 
@@ -47,7 +48,10 @@ Steps 1–4 are done. Step 5 is next.
         - Run vs. pass on 2025: baseline 63.2%, Bayes net 69.8%, and **71.9%** with the formation edge
         - Using all 11 inputs as independent children is worse than the baseline (1.833). Personnel, formation and backset overlap, so the net counts the same evidence several times and gets overconfident.
         - The inputs were picked on 2025, so the 2025 score is a bit optimistic. 2026 is the honest check.
-    - **DBN:** the same net for each play, plus a hidden "mode" (run-heavy / balanced / pass-heavy) that carries from play to play. Filter it forward through each game. Learn it with EM.
+    - [x] **DBN:** the same net for each play, plus a hidden "mode" that carries from play to play. Filter it forward through each game. Learn it with EM. Run `uv run python -m playcall.dbn`.
+        - 2 modes on 2025 (avg of 5 seeds): **51.0% accuracy, 1.440 log loss, 71.6% run/pass**. That's a tie with the Bayes net; 3 modes is slightly worse.
+        - The modes it learns are game-level, not in-game: "pass-heavy game" (52% pass) vs. "run-heavy game" (39%), and the mode almost never switches mid-game.
+        - It's worse over the first 25 plays (still figuring out the opponent) and better after play 45 (1.314 vs. 1.339 log loss).
     - Compare all 3 on accuracy and log loss
 - [ ] **6. Build Part 2:** suggest a defensive call
     - For each situation, measure the success rate of each type of call

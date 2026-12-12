@@ -1,0 +1,249 @@
+"""Part 1: Dynamic Bayes net (DBN) over the plays of a game.
+
+Each play is one time slice. Every slice is the Bayes net from bayes_net.py,
+plus a hidden MODE node for the offense's current play-calling tendency
+(e.g. run-heavy vs. pass-heavy) that carries over from play to play:
+
+    Mode(t-1) ─────────► Mode(t) ─────────► Mode(t+1)       hidden
+        │                   │                   │
+        ▼                   ▼                   ▼
+    Type(t-1)            Type(t)            Type(t+1)        observed after each snap
+     ▲   │                ▲   │              ▲   │
+ down,dist children   down,dist children  down,dist children
+
+Tables:
+- start[m]        P(Mode at a game's first play = m)
+- trans[m, m']    P(Mode(t) = m' | Mode(t-1) = m)
+- type[m, d, k, t] P(Type = t | Mode = m, down = d, distance bucket = k)
+- children: P(backset | type), etc. Same as the Bayes net. They don't depend
+  on Mode, so they're learned by counting, exactly as before.
+
+Learning (EM, a.k.a. Baum-Welch), since Mode is never observed:
+- E step: forward-backward over each 2024 game gives, for every play, the
+  probability of each mode (and of each mode pair for consecutive plays).
+- M step: re-count start, trans and type using those probabilities as
+  fractional counts, plus add-1 smoothing.
+- Repeat until the training likelihood stops improving. EM can get stuck, so
+  it runs from several random starts and keeps the best.
+
+Prediction (filtering) for each 2025 game, play by play:
+1. belief[m] = P(Mode now | the play types already seen this game).
+2. P(type | everything) ∝ (sum over m of belief[m] * type[m, d, k, type]) * children.
+3. After the snap the real play type is known: update the belief with Bayes'
+   rule, then push it through trans for the next play.
+Only plays already run in that game are used, so nothing leaks.
+
+With 1 mode the DBN is exactly the Bayes net (checked in __main__).
+
+Run `uv run python -m playcall.dbn` to compare on 2025.
+"""
+
+import numpy as np
+import pandas as pd
+
+from playcall.bayes_net import STRUCTURES, BayesNet, normalize_log
+from playcall.clean import LABEL, PLAY_TYPES, load_plays, split
+from playcall.evaluate import compare, score
+from playcall.features import DISTANCE_BUCKETS
+
+N_DOWNS = 4
+N_DIST = len(DISTANCE_BUCKETS)
+N_TYPES = len(PLAY_TYPES)
+
+# The Bayes net that supplies the children (formation, backset, clock).
+CHILD_NET = STRUCTURES["+ formation, edge backset -> formation"]
+
+
+def _games(plays: pd.DataFrame) -> list[np.ndarray]:
+    """Row positions of each game's plays, in the order they were run."""
+    order = plays.reset_index(drop=True).sort_values(["game_id", "sort_order"])
+    return [g.index.to_numpy() for _, g in order.groupby("game_id", sort=False)]
+
+
+class DBN:
+    def __init__(
+        self,
+        n_modes: int = 2,
+        alpha: float = 1.0,
+        n_restarts: int = 10,
+        max_iter: int = 200,
+        tol: float = 1e-4,
+        seed: int = 0,
+        child_net: dict | None = None,
+    ):
+        self.n_modes = n_modes
+        # Smoothing for the start, trans and type tables. Heavier smoothing
+        # (e.g. the child net's 3) washes the modes out into one.
+        self.alpha = alpha
+        self.n_restarts = n_restarts
+        self.max_iter = max_iter
+        self.tol = tol
+        self.seed = seed
+        self.child_net = child_net or CHILD_NET
+
+    # ---- inputs ---------------------------------------------------------
+
+    @staticmethod
+    def _indices(rows: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        down = rows["down"].to_numpy() - 1
+        dist = rows["distance_bucket"].map(DISTANCE_BUCKETS.index).to_numpy()
+        return down, dist
+
+    def _type_given_mode(self, down: np.ndarray, dist: np.ndarray) -> np.ndarray:
+        """P(type | mode, down, distance) for each play: shape (plays, modes, types)."""
+        return self.type_table[:, down, dist, :].transpose(1, 0, 2)
+
+    # ---- learning (EM) --------------------------------------------------
+
+    def _forward_backward(self, emit: np.ndarray, start: np.ndarray, trans: np.ndarray):
+        """emit[t, m] = P(observed type at t | mode m). Returns gamma, xi sum, log-likelihood."""
+        n, k = emit.shape
+        fwd = np.zeros((n, k))
+        scale = np.zeros(n)
+        fwd[0] = start * emit[0]
+        scale[0] = fwd[0].sum()
+        fwd[0] /= scale[0]
+        for t in range(1, n):
+            fwd[t] = (fwd[t - 1] @ trans) * emit[t]
+            scale[t] = fwd[t].sum()
+            fwd[t] /= scale[t]
+
+        bwd = np.ones((n, k))
+        for t in range(n - 2, -1, -1):
+            bwd[t] = trans @ (emit[t + 1] * bwd[t + 1]) / scale[t + 1]
+
+        gamma = fwd * bwd
+        gamma /= gamma.sum(axis=1, keepdims=True)
+        xi = np.zeros((k, k))
+        for t in range(n - 1):
+            pair = fwd[t][:, None] * trans * (emit[t + 1] * bwd[t + 1])[None, :] / scale[t + 1]
+            xi += pair / pair.sum()
+        return gamma, xi, np.log(scale).sum()
+
+    def _em(self, games, down, dist, types, rng) -> float:
+        k, a = self.n_modes, self.alpha
+        # Start each mode as the plain down+distance table, randomly tilted so the modes differ.
+        base = np.full((N_DOWNS, N_DIST, N_TYPES), a)
+        np.add.at(base, (down, dist, types), 1)
+        base /= base.sum(axis=-1, keepdims=True)
+        tilt = rng.dirichlet(np.ones(N_TYPES), size=k)[:, None, None, :]
+        self.type_table = base[None] * tilt
+        self.type_table /= self.type_table.sum(axis=-1, keepdims=True)
+        self.start = np.full(k, 1 / k)
+        self.trans = np.full((k, k), 0.1 / max(k - 1, 1)) + np.eye(k) * (0.9 - 0.1 / max(k - 1, 1))
+        self.trans /= self.trans.sum(axis=1, keepdims=True)
+
+        prev = -np.inf
+        for _ in range(self.max_iter):
+            emit_all = self._type_given_mode(down, dist)[np.arange(len(types)), :, types]
+            start_counts = np.full(k, a)
+            trans_counts = np.full((k, k), a)
+            type_counts = np.full((k, N_DOWNS, N_DIST, N_TYPES), a)
+            total = 0.0
+            for g in games:
+                gamma, xi, ll = self._forward_backward(emit_all[g], self.start, self.trans)
+                total += ll
+                start_counts += gamma[0]
+                trans_counts += xi
+                for m in range(k):
+                    np.add.at(type_counts[m], (down[g], dist[g], types[g]), gamma[:, m])
+            self.start = start_counts / start_counts.sum()
+            self.trans = trans_counts / trans_counts.sum(axis=1, keepdims=True)
+            self.type_table = type_counts / type_counts.sum(axis=-1, keepdims=True)
+            if total - prev < self.tol:
+                break
+            prev = total
+        return total
+
+    def fit(self, train: pd.DataFrame) -> "DBN":
+        self.net = BayesNet(**self.child_net).fit(train)
+        rows = self.net.rows(train).reset_index(drop=True)
+        down, dist = self._indices(rows)
+        types = train[LABEL].map(PLAY_TYPES.index).to_numpy()
+        games = _games(train)
+
+        rng = np.random.default_rng(self.seed)
+        best = None
+        for _ in range(self.n_restarts if self.n_modes > 1 else 1):
+            ll = self._em(games, down, dist, types, rng)
+            if best is None or ll > best[0]:
+                best = (ll, self.start.copy(), self.trans.copy(), self.type_table.copy())
+        self.train_log_likelihood, self.start, self.trans, self.type_table = best
+
+        # Name modes by how often they pass: mode 0 = most run-heavy.
+        pass_cols = [PLAY_TYPES.index(t) for t in ("dropback", "play_action", "screen")]
+        pass_share = self.type_table[..., pass_cols].sum(axis=-1).mean(axis=(1, 2))
+        order = np.argsort(pass_share)
+        self.start, self.trans = self.start[order], self.trans[np.ix_(order, order)]
+        self.type_table = self.type_table[order]
+        self.mode_pass_share = pass_share[order]
+        return self
+
+    # ---- prediction (filtering) -----------------------------------------
+
+    def predict_proba(self, plays: pd.DataFrame) -> pd.DataFrame:
+        rows = self.net.rows(plays).reset_index(drop=True)
+        down, dist = self._indices(rows)
+        child = self.net.child_log_likelihood(rows)
+        type_given_mode = self._type_given_mode(down, dist)
+        actual = plays[LABEL].map(PLAY_TYPES.index).to_numpy()
+
+        log_score = np.zeros((len(rows), N_TYPES))
+        for g in _games(plays):
+            belief = self.start
+            for i in g:
+                prior = belief @ type_given_mode[i]           # P(type | plays so far, down, distance)
+                log_score[i] = np.log(prior) + child[i]
+                # After the snap: Bayes' rule on the real play type, then step forward in time.
+                belief = belief * type_given_mode[i][:, actual[i]]
+                belief = (belief / belief.sum()) @ self.trans
+        return pd.DataFrame(normalize_log(log_score), index=plays.index, columns=PLAY_TYPES)
+
+
+if __name__ == "__main__":
+    parts = split(load_plays())
+    train, val = parts["train"], parts["val"]
+
+    SEEDS = range(5)  # EM depends on its random start, so DBN scores are averaged over 5 seeds.
+
+    net = BayesNet(**CHILD_NET).fit(train)
+    check = DBN(n_modes=1, alpha=CHILD_NET.get("alpha", 1.0)).fit(train)
+    same = np.allclose(check.predict_proba(val).to_numpy(), net.predict_proba(val).to_numpy())
+    print(f"Check: a 1-mode DBN with the same smoothing matches the Bayes net exactly: {same}\n")
+
+    results = {"Bayes net (formation edge)": score(val[LABEL], net.predict_proba(val))}
+    one = DBN(n_modes=1).fit(train)
+    results["DBN, 1 mode (= Bayes net, smoothing 1)"] = score(val[LABEL], one.predict_proba(val))
+    dbns = {}
+    for k in (2, 3):
+        dbns[k] = [DBN(n_modes=k, seed=s).fit(train) for s in SEEDS]
+        runs = [score(val[LABEL], m.predict_proba(val)) for m in dbns[k]]
+        results[f"DBN, {k} modes (avg of {len(runs)} seeds)"] = {key: np.mean([r[key] for r in runs]) for key in runs[0]}
+
+    print(f"Trained on {len(train)} plays (2024), scored on {len(val)} plays (2025).\n")
+    print(compare(results).to_string())
+
+    for k, models in dbns.items():
+        m = models[0]
+        print(f"\n{k} modes (seed 0): share of passes in each mode {np.round(m.mode_pass_share, 2).tolist()}")
+        print(f"  P(stay in the same mode next play) {np.round(np.diag(m.trans), 2).tolist()}")
+
+    # Does tracking the game help more once the belief has had time to settle?
+    order = val.sort_values(["game_id", "sort_order"])
+    nth = order.groupby("game_id").cumcount().reindex(val.index)
+    when = pd.cut(nth, [-1, 9, 24, 44, 999], labels=["plays 1-10", "11-25", "26-45", "46+"])
+    actual = val[LABEL].map(PLAY_TYPES.index).to_numpy()
+
+    def penalty(probs: pd.DataFrame) -> np.ndarray:
+        return -np.log(np.clip(probs.to_numpy()[np.arange(len(actual)), actual], 1e-15, 1))
+
+    by_time = pd.DataFrame(
+        {
+            "plays": 1,
+            "1 mode": penalty(one.predict_proba(val)),
+            "2 modes": np.mean([penalty(m.predict_proba(val)) for m in dbns[2]], axis=0),
+        },
+        index=val.index,
+    ).groupby(when, observed=True).agg({"plays": "sum", "1 mode": "mean", "2 modes": "mean"})
+    print("\nLog loss by how far into the game (7 types, lower is better):")
+    print(by_time.round(3).to_string())
