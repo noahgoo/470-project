@@ -48,6 +48,8 @@ API_COLUMNS = {
     "defense": "defense",
     "play_id": "play_id",
     "sort_order": "sort_order",
+    "drive_id": "drive_id",
+    "drive_play": "drive_play",  # 1 on a drive's first play
     # Situation (pre-snap)
     "down": "down",
     "distance": "distance",
@@ -85,7 +87,7 @@ API_COLUMNS = {
     "garbage_time": "garbage_time",
 }
 TEXT_COLUMNS = [
-    "game_id", "play_id", "game_date", "week", "offense", "defense", "clock", "hash", "off_personnel", "off_formation",
+    "game_id", "play_id", "drive_id", "game_date", "week", "offense", "defense", "clock", "hash", "off_personnel", "off_formation",
     "off_formation_group", "backset", "rb_alignment", "prev_run_pass", "prev_pass_result",
     "jet_motion", "te_alignment", "ol_stance",
 ]

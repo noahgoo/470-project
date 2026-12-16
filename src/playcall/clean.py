@@ -126,6 +126,7 @@ SEASON_SPLITS = {"train": 2024, "val": 2025, "test": 2026}
 INT_COLUMNS = [
     "week",
     "sort_order",
+    "drive_play",
     "down",
     "distance",
     "yards_to_goal",

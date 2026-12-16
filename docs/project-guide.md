@@ -31,7 +31,7 @@ Two sources. Each row is one play.
 - **Where it all lives:** `data/raw/` (Hub Pro) and `data/raw/pff/` (API). Git ignores both, so data never gets committed.
 - **Not using:** 2023 games and the scouting-notes call library.
 
-More detail: [data-sources.md](data-sources.md).
+More detail: [data-sources.md](data-sources.md). What to learn to understand Part 1: [study-topics.md](study-topics.md).
 
 ## The steps
 
@@ -87,6 +87,35 @@ Steps 1–4 are done. Step 5 is in progress.
         - Pick set: Bayes net **53.7% / 1.278 / 74.1% run/pass** (was 52.8% / 1.304 / 73.5%)
         - **+ offense node: 53.8% / 1.263 / 74.2%**, the best so far. DBN versions land at 1.266–1.271; the offense node still beats the DBN.
         - BYU 2025 (staff labels): Bayes net + offense node **54.2% / 1.288 / 73.9%** (was 51.6% / 1.321 / 72.3%)
+    - [x] **Team tendencies by situation:** the offense node now learns each team's mix within a situation S, not just overall (`TeamTendency(situation=...)` in `team.py`). Run `uv run python -m playcall.team_situation` (under a minute).
+        - The node's factor becomes the team's mix in S ÷ the league's mix in S
+        - **Hierarchical prior:** each level is pulled toward the level above, worth s2 plays: team overall → team × backset → team × backset × formation. A look the team has rarely shown falls back to its overall tilt.
+        - Which situation matters? **The offensive look, not down and distance.** Backset alone: 1.263 → 1.249. Backset + formation: 1.241. Down, distance, field zone and score each help by less than 0.002.
+        - Nested (backset > formation, s2 = 50) is slightly better than flat (1.239 vs. 1.241). A third column (jet motion or personnel) adds only about 0.001.
+        - Pick set: **54.7% / 1.239 / 74.7% run/pass** (overall offense node: 53.8% / 1.263 / 74.2%)
+        - BYU 2025: **53.9% / 1.276 / 74.6%**. The flat version gets 55.1% / 1.277 / 74.1%; the accuracy gap is noise on 898 plays.
+    - [x] **Logistic regression as a reference** (`logreg.py`). First hand-coded in numpy, now scikit-learn's `LogisticRegression` (2026-12-16): same objective, same results to 4 decimals (pick set 1.2735 / 1.2298 / 1.2208 for plain / + team / + team + game), and a fit takes 2–3 s instead of about 15. Run `uv run python -m playcall.logreg` (under a minute).
+        - Multinomial (softmax) regression on one-hots of the same 14 inputs, plus down × distance × field zone. Optionally, the offense node's 7 log-factors as numeric team features. L2 regularization (1e-4, picked on the pick set), fit with full-batch Adam.
+        - It's *discriminative*: it learns P(type | inputs) directly, so overlapping inputs share weight in the fit instead of needing edges
+        - Without team info: 53.5% / 1.274 / 74.1% on the pick set, vs. the Bayes net's 53.7% / 1.278 / 74.1%. **A tie.**
+        - With team features: **54.8% / 1.230 / 74.9%** on the pick set, vs. 54.7% / 1.239 / 74.7% for Bayes net + offense node. BYU 2025: 54.2% / 1.272 / 75.0% vs. 53.9% / 1.276 / 74.6%.
+        - Its small edge with team features comes from fitting per-type weights jointly (e.g. a team's inside-run tendency counts against outside run). It doesn't come from simply re-weighting the team factor: scaling the factor in the Bayes net changes log loss by under 0.001.
+    - [x] **Game-so-far inputs for logistic regression** (`game.py`, `LogReg(game=...)`). Run `uv run python -m playcall.game` (about 3 min).
+        - From the offense's earlier plays in this game: previous play type, whether it succeeded, play number in the drive (1, 2, 3, 4+), the first 15 plays vs. the rest, and the game's play mix so far (7 log-factors shrunk toward the league mix, like the offense node's). The PFF loader now reads `drive_id` and `drive_play` for this.
+        - **It helps.** Pick set: **55.0% / 1.221 / 75.1%** (LR + team features: 54.8% / 1.230 / 74.9%). The paired difference is −0.008 ± 0.0007, so it's real. BYU 2025: 54.1% / **1.261** / 76.2% (was 54.2% / 1.272 / 75.0%).
+        - Almost all of the gain is the game's play mix. The 5 categorical inputs together add only 0.0004. The last two play types together (`prev2_type`, about 50 values) overfit, so they're left out (1.2219 → 1.2208 without them).
+        - Prior strength: 25 to 100 plays all score within 0.0006; 100 is used. L2 1e-3 was worse than 1e-4 everywhere.
+    - [x] **Two-step prediction** (`two_step.py`): P(type) = P(group) × P(type | group), with a logistic regression for each step (team features on). Run `uv run python -m playcall.two_step` (about 1 min).
+        - Three groupings: run / pass (RPO with the runs), RPO with the passes, and "run action" (runs, RPO and play-action vs. dropback and screen). Gadget is its own group.
+        - **It doesn't help.** Pick set: flat 54.8% / 1.230 / 74.9%; two-step 54.4–54.8% / 1.233–1.238 / 74.2–74.8%. Even run/pass accuracy is lower. BYU 2025 is a tie within noise (1.272 flat vs. 1.273–1.275).
+        - By play type, two-step gains a little on outside run and screen and loses on dropback and inside run, the common types.
+        - Why: the flat softmax already shares one set of inputs across all 7 types. Splitting it into 3 fits gives step 2 fewer plays to learn from and gains nothing the flat model couldn't already express.
+    - [x] **Gradient-boosted trees as a second reference** (`gbt.py`, LightGBM). Run `uv run python -m playcall.gbt` (about 5 min).
+        - Sums hundreds of small trees, each fit to the current errors, so it finds combinations of inputs on its own. Same inputs as logistic regression (categories split natively), plus team and game-so-far features. The number of trees comes from early stopping on 20% of the 2024 games; tree size was picked on the pick set (15 leaves, at least 200 plays per leaf; bigger trees overfit).
+        - **Same inputs: a tie with logistic regression** (pick set 1.224 vs. 1.221). Trees don't find interactions the linear model misses in the bucketed inputs.
+        - **With the raw numbers behind the buckets** (distance, yards to goal, score, quarter, clock, previous gain, timeouts): **55.9% / 1.201 / 76.1%** on the pick set, −0.020 ± 0.0015 vs. logistic regression. BYU 2025: 55.7% / 1.228 / 77.2%.
+        - **Exact distance carries most of that** (dropping it costs 0.013). Quarter + clock add about 0.005 together, yards to goal 0.002. Score difference adds nothing beyond the score bucket.
+        - Averaging logistic regression and GBT probabilities helps more than either alone: 56.0% / **1.196** / 76.0% on the pick set (−0.025 ± 0.0008). BYU 2025: 55.2% / 1.230 / 76.2%.
     - Compare all 3 on accuracy and log loss
 - [ ] **6. Build Part 2:** suggest a defensive call
     - For each situation, measure the success rate of each type of call
@@ -104,8 +133,13 @@ Steps 1–4 are done. Step 5 is in progress.
 - **Knowing the opponent helps more than tracking the game.** An offense node learned from the opponent's earlier games (1.304 → 1.287) beats every DBN version (best 1.295). Even a few earlier games are enough to shift the play mix toward that team's tendencies.
 - **7-type accuracy is capped by how the plays are designed.** The top guess is almost always dropback or inside run. Play-action, RPO and screen are built to look like a base play before the snap, so they're rarely the single most likely type (each is the top guess on only 2–3% of its own plays). The probabilities still carry the signal. Bayes net + offense node, P4 2025: the real type is in the top 2 guesses 72.9% of the time and the top 3 85.0%. It's well calibrated: when it says 65%, it's right 61%, slightly overconfident.
 - **The API has pre-snap fields we haven't used yet, and some add signal beyond backset** (checked 2026-12-11, down + distance + backset + field, P4 2024 → pick set). Jet/ghost motion: 1.386 → 1.358, as much as formation adds. TE alignment: 1.375. OL stance, i.e. how many linemen are in a 3-point stance: 1.370. Personnel detail, defensive front, play clock and previous play type add little. QB identity on its own hurts (too many values).
+- **Teams differ most in what they run from each look.** Knowing a team's mix by backset and formation helps 3x more than knowing its overall mix (1.263 → 1.239, vs. 1.278 → 1.263). Team tendencies by down and distance barely help; the league table already captures those.
+- **The Bayes net is almost as good as a discriminative model with the same information.** Logistic regression on the same inputs ties it (1.274 vs. 1.278), and with team features it's only 0.009 better. The net's independence assumptions, with the picked edges, cost very little. What limits the model now is how much pre-snap information there is, not the algorithm.
+- **What the offense has done this game adds signal on top of its earlier games** (2026-12-16). In logistic regression, the game's play mix so far lowers log loss by 0.008 beyond team features. That's the same idea as the DBN's hidden mode, but as a direct input with a learned weight, and it works better: the DBN added little on top of the offense node. The Bayes net + offense node could take a similar "this game" node.
+- **Splitting the prediction into run/pass first, then the type, doesn't help** (2026-12-16). Every grouping tried was slightly worse than the flat 7-way model.
+- **The distance buckets throw away information** (2026-12-16). Gradient-boosted trees on the same bucketed inputs only tie logistic regression, but given the exact yards to go they gain 0.020, mostly from distance itself. The 3 buckets (1–3, 4–7, 8+) are too coarse: 3rd and 1 isn't 3rd and 3. Game time (quarter and clock) helps a little too. Finer distance buckets in the Bayes net and logistic regression are the obvious next try.
 - **More inputs helped once they were wired in with edges.** Jet motion adds about as much as formation. TE alignment helps only as context for other inputs. OL stance repeats formation and backset.
-- **Overall progress on the pick set (P4 2025, log loss):** down + distance 1.491 → Bayes net 1.304 → + offense node 1.287 → + jet motion and TE alignment 1.263. Accuracy: 45.7% → 52.8% → 53.1% → 53.8%. Run/pass: 74.2%. Most of the gain is in better probabilities, not a better top guess.
+- **Overall progress on the pick set (P4 2025, log loss):** down + distance 1.491 → Bayes net 1.304 → + offense node 1.287 → + jet motion and TE alignment 1.263 → offense node by look 1.239. Accuracy: 45.7% → 52.8% → 53.1% → 53.8% → 54.7%. Run/pass: 74.7%. For reference, logistic regression with team and game-so-far inputs: 1.221, 55.0%, 75.1% run/pass. Gradient-boosted trees with raw numbers too: 1.201, 55.9%, 76.1%; averaged with logistic regression: 1.196, 56.0%. Most of the gain is in better probabilities, not a better top guess.
 - **The 2024 Hub Pro backset names don't match the API.** Only 75% agree (2025: 98%, 2026: 100%), with strong and weak flipped on many plays.
 
 ## Decisions made
@@ -121,7 +155,9 @@ Steps 1–4 are done. Step 5 is in progress.
 - **Inputs always come from the PFF API, BYU games included** (2026-12-11). Hub Pro is used only for the staff's play-type label, because the 2024 Hub Pro backset names don't match the API.
 - **Make model choices on P4 2025 with BYU's games left out** (2026-12-11). That's about 56,500 plays, precise enough to separate close models, and it keeps the BYU validation games from steering the choices. BYU 2025 (staff labels) is still reported as the real target.
 - **Main Bayes net:** the one picked on P4 data with the extra PFF inputs (`STRUCTURES["picked on P4, more inputs (structure.py)"]`, 2026-12-11). It's better than the earlier P4 pick on both the pick set (1.278 vs. 1.304) and BYU 2025 (1.295 vs. 1.330). The earlier picks stay in `STRUCTURES` so their numbers can be reproduced.
-- **Main Part 1 model so far: Bayes net + offense node** (2026-12-11). The DBN is kept as the compared model the project plan calls for.
+- **Logistic regression is a reference, not the main model** (2026-12-11). It's only slightly better, and the project is about Bayes nets and DBNs. It's reported to show how close the net gets.
+- **Libraries for the reference models, by hand for the compared ones** (2026-12-16). Logistic regression uses scikit-learn and gradient-boosted trees use LightGBM. The baseline, Bayes net, DBN and offense node stay hand-built: they're what the project compares, and scikit-learn has no general Bayes net or DBN.
+- **Main Part 1 model so far: Bayes net + offense node by look** (2026-12-11). That's `team.MAIN`: backset > formation, nested, s2 = 50. The DBN is kept as the compared model the project plan calls for.
 - **Starting belief = the offense node** (2026-12-11). Settings: the league mix worth 200 plays, last season at 0.1. It's the best and simplest. The DBN's mode carry-over stays in the code as a compared alternative.
 
 ## Still to decide

@@ -7,7 +7,9 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "lightgbm>=4.7.0",
     "pandas>=3.1.2",
+    "scikit-learn>=1.10.0",
 ]
 
 [build-system]

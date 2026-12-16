@@ -9,7 +9,7 @@ Start with [docs/project-guide.md](docs/project-guide.md) for the plan and statu
 
 ## Commands
 
-- `uv sync`: install dependencies (Python 3.14, pandas)
+- `uv sync`: install dependencies (Python 3.14, pandas, scikit-learn, LightGBM). On macOS LightGBM also needs `brew install libomp`.
 - `uv run python -m playcall.clean`: summary of the cleaned plays by season
 - In code: `from playcall.clean import load_plays, split, PRESNAP_FEATURES, LABEL`
 
@@ -30,6 +30,12 @@ Start with [docs/project-guide.md](docs/project-guide.md) for the plan and statu
     - `team.py`: `TeamTendency`, the offense as a child of play type, learned from the offense's earlier games (the starting belief). `apply(probs, plays)` adds it to any model's predictions; `plays` must include each offense's season so far.
     - `dbn.py`: `DBN(carry_over=True)` chains each offense's season into one sequence, with `trans_game` between games. Its `predict_proba` also needs the whole season so far.
     - `start_belief.py`: compares the two starting beliefs.
+    - `logreg.py`: multinomial logistic regression (scikit-learn), used as a reference for how close the Bayes net gets.
+    - `gbt.py`: gradient-boosted trees (LightGBM's native API; its scikit-learn wrapper isn't used), the second reference model. `GBT(raw_numeric=RAW_NUMERIC)` adds the raw numbers behind the buckets.
+    - The baseline, Bayes net, DBN and offense node stay hand-built with pandas/numpy; only the reference models use libraries.
+    - `game.py`: game-so-far inputs for logistic regression (the offense's earlier plays this game). `LogReg(game=...)` uses them; `predict_proba` needs every earlier play of each game.
+    - `two_step.py`: P(group) × P(type | group) with logistic regression. It lost to the flat 7-way model; kept as a reported result.
+    - `team_situation.py`: picks the offense node's situation and prior strength. `TeamTendency(**team.MAIN)` is the main setting (team tendencies by backset > formation).
     - 3 pre-snap inputs exist only in PFF API data: `jet_motion`, `te_alignment`, `ol_stance` (`pff.PFF_ONLY_FEATURES`). Hub Pro scripts skip structures that use them (`bayes_net.needs_pff`).
     - Make model choices on P4 2025 (BYU games left out). BYU 2025 has only 898 plays (log loss ±0.036), too few to separate close models.
     - In P4 data both offenses share a `game_id`; a game sequence is (`game_id`, `offense`).
