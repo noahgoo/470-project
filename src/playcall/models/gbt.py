@@ -10,8 +10,8 @@ inputs (pistol matters, but only on early downs) without us listing them.
 Each round fits a new tree to the gradient of the log loss (predicted -
 actual, as in logistic regression), shrunk by the learning rate.
 
-- Inputs: the same bucketed categories as logistic regression (LightGBM splits
-  categories natively), the offense node's 7 log-factors (team features) and
+- Inputs: the same bucketed categories as logistic regression, down and yards
+  to go included (LightGBM splits categories natively), the offense node's 7 log-factors (team features) and
   the game-so-far inputs (game.py). Optionally the raw numbers behind the
   buckets (distance, yards to goal, score, clock, ...): trees can pick their
   own cut points.
@@ -55,6 +55,7 @@ class GBT:
     def __init__(
         self,
         inputs: list[str] = PFF_INPUTS,
+        distance: str = "distance_bucket",
         raw_numeric: list[str] | None = None,
         team: dict | None = MAIN,
         game: float | None = GAME_STRENGTH,
@@ -64,7 +65,9 @@ class GBT:
         max_trees: int = 3000,
         seed: int = 0,
     ):
-        self.inputs = inputs
+        # Down and yards to go are always in, as in logreg.py. (Before 2026-12-16
+        # they were left out by mistake: PFF_INPUTS doesn't include them.)
+        self.inputs = ["down", distance, *[c for c in inputs if c not in ("down", "distance_bucket", distance)]]
         self.raw_numeric = raw_numeric or []
         self.team_kwargs = team
         self.game = game

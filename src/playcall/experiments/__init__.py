@@ -17,4 +17,5 @@ reported (see data/splits.py):
 - gbt_reference: gradient-boosted trees vs. logistic regression.
 - distance_buckets: finer yards-to-go buckets in the Bayes net.
 - game_time: quarter and game time in the Bayes net (gives MAIN_STRUCTURE).
+- final_table: every model side by side on the same splits.
 """

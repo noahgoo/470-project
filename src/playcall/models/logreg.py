@@ -48,6 +48,7 @@ class LogReg:
     def __init__(
         self,
         inputs: list[str] = PFF_INPUTS,
+        distance: str = "distance_bucket",
         interactions: list[list[str]] = INTERACTIONS,
         l2: float = 1e-4,
         team: dict | None = None,
@@ -56,8 +57,10 @@ class LogReg:
         classes: list[str] = PLAY_TYPES,
         max_iter: int = 2000,
     ):
-        self.inputs = ["down", "distance_bucket", *[c for c in inputs if c not in ("down", "distance_bucket")]]
-        self.interactions = interactions
+        # Down and yards to go are always in, with distance as `distance_bucket` (3
+        # buckets) or a finer scheme (features/buckets.DISTANCE_SCHEMES).
+        self.inputs = ["down", distance, *[c for c in inputs if c not in ("down", "distance_bucket", distance)]]
+        self.interactions = [[distance if c == "distance_bucket" else c for c in combo] for combo in interactions]
         self.l2 = l2
         self.team_kwargs = team  # TeamTendency settings, or None for no team features
         self.game = game  # game-so-far inputs (game.py) with this prior strength, or None

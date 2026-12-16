@@ -68,7 +68,7 @@ What to learn to understand Part 1 fully, in a good order to study it. Each topi
 - **Gradient boosting (XGBoost, LightGBM).** Add up many small trees. Each new tree is fit to the gradient of the loss (predicted − actual, the same as in logistic regression), so it fixes what the trees so far get wrong. A learning rate shrinks each tree, and early stopping on held-out data picks how many trees.
     - *In the project:* `gbt.py` (LightGBM).
     - *Explain:* how boosting differs from a random forest (trees in sequence that fix errors vs. independent trees averaged), and which settings control overfitting (tree depth, learning rate, number of trees, minimum plays per leaf).
-    - *Explain:* why trees gained from the exact distance but not from the buckets: a tree picks its own cut points.
+    - *Explain:* why trees beat logistic regression with the same inputs (a split can depend on earlier splits, so trees learn combinations like "pistol, but only on early downs"), and why exact numbers help a little more (a tree picks its own cut points).
 - **Ensembles.** Averaging two models' probabilities often beats both, when they make different mistakes.
 - **Hierarchical (nested) classification.** P(type) = P(group) × P(type | group).
     - *In the project:* `two_step.py`.
