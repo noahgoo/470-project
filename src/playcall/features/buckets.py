@@ -20,6 +20,27 @@ def distance_bucket(distance: pd.Series) -> pd.Series:
     return pd.cut(distance, bins=[0, 3, 7, float("inf")], labels=DISTANCE_BUCKETS).astype(str)
 
 
+# Finer yards-to-go buckets, as separate inputs so the older nets keep
+# distance_bucket. Each list is the top of every bucket but the last, which is
+# open-ended. 10 always gets its own bucket: it's 1st and 10 on most 1st downs.
+DISTANCE_SCHEMES = {
+    "distance_6": [1, 3, 6, 9, 10],  # 1, 2-3, 4-6, 7-9, 10, 11+
+    "distance_9": [1, 2, 3, 5, 7, 9, 10, 15],  # 1, 2, 3, 4-5, 6-7, 8-9, 10, 11-15, 16+
+    "distance_12": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15],  # every yard to 10, 11-15, 16+
+}
+
+
+def distance_labels(tops: list[int]) -> list[str]:
+    """Bucket names for one scheme, e.g. [1, 3] -> ["1", "2-3", "4+"]."""
+    lows = [1] + [t + 1 for t in tops]
+    labels = [str(lo) if lo == hi else f"{lo}-{hi}" for lo, hi in zip(lows, tops)]
+    return labels + [f"{lows[-1]}+"]
+
+
+def distance_bins(distance: pd.Series, tops: list[int]) -> pd.Series:
+    return pd.cut(distance, bins=[0, *tops, float("inf")], labels=distance_labels(tops)).astype(str)
+
+
 def field_zone(yards_to_goal: pd.Series) -> pd.Series:
     """Backed up (own 1-20), own territory (own 21-50), opponent territory (opp 49-21), red zone (opp 20-1)."""
     return pd.cut(yards_to_goal, bins=[0, 20, 49, 79, 100], labels=FIELD_ZONES[::-1]).astype(str)
@@ -46,6 +67,7 @@ def bucket(plays: pd.DataFrame) -> pd.DataFrame:
         {
             "down": plays["down"].astype(int),
             "distance_bucket": distance_bucket(plays["distance"]),
+            **{name: distance_bins(plays["distance"], tops) for name, tops in DISTANCE_SCHEMES.items()},
             "field_zone": field_zone(plays["yards_to_goal"]),
             "score_state": score_state(plays["score_diff"]),
             "clock_state": clock_state(plays["two_minute"]),

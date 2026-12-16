@@ -15,4 +15,5 @@ reported (see data/splits.py):
 - game_so_far: game-so-far inputs for logistic regression.
 - two_step_vs_flat: two-step vs. flat prediction.
 - gbt_reference: gradient-boosted trees vs. logistic regression.
+- distance_buckets: finer yards-to-go buckets in the Bayes net (MAIN_STRUCTURE).
 """

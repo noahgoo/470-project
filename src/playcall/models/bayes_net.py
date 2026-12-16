@@ -32,12 +32,14 @@ from playcall.data.clean import LABEL, PLAY_TYPES
 from playcall.features.buckets import (
     CLOCK_STATES,
     DISTANCE_BUCKETS,
+    DISTANCE_SCHEMES,
     FIELD_ZONES,
     OTHER,
     PFF_ONLY_INPUTS,
     SCORE_STATES,
     RareGrouper,
     bucket,
+    distance_labels,
 )
 from playcall.models.cpt import fit_cpt, lookup
 
@@ -51,6 +53,7 @@ RARE_COLUMNS = [
 FIXED_VALUES = {
     "down": [1, 2, 3, 4],
     "distance_bucket": DISTANCE_BUCKETS,
+    **{name: distance_labels(tops) for name, tops in DISTANCE_SCHEMES.items()},
     "field_zone": FIELD_ZONES,
     "score_state": SCORE_STATES,
     "clock_state": CLOCK_STATES,
@@ -190,7 +193,23 @@ STRUCTURES = {
         },
         alpha=1.0,
     ),
+    # The main net: the one above with yards to go in 9 buckets instead of 3,
+    # and smoothing 2 (experiments/distance_buckets.py).
+    "main: more inputs, 9 distance buckets": dict(
+        type_parents=["down", "distance_9", "field_zone"],
+        children=["backset", "off_formation", "jet_motion", "clock_state", "score_state", "tempo"],
+        extra_parents={
+            "backset": ["jet_motion", "down"],
+            "off_formation": ["backset"],
+            "jet_motion": ["te_alignment"],
+            "clock_state": ["te_alignment"],
+            "score_state": ["prev_run_pass"],
+            "tempo": ["score_state"],
+        },
+        alpha=2.0,
+    ),
 }
+MAIN_STRUCTURE = STRUCTURES["main: more inputs, 9 distance buckets"]
 
 
 def needs_pff(structure: dict) -> bool:
