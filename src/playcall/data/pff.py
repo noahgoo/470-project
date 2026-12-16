@@ -22,6 +22,12 @@ never be used as Part 1 inputs, so the loader drops them.
 4. Pass: screen = 1 -> screen, play_action = 1 -> play_action, else dropback
 5. Run: run concept OUTSIDE ZONE or PULL LEAD -> outside_run, else inside_run
    (power, counter, inside zone, man, draw, sneak, or no concept)
+
+The defensive call (Part 2)
+---------------------------
+call = coverage family (from pass_coverage_basic, see COVERAGE_FAMILIES) x
+blitz (blitz_dog), e.g. "Cover 3 + blitz". Also post-snap charting: Part 2
+only, never a Part 1 input.
 """
 
 import gzip
@@ -94,6 +100,31 @@ TEXT_COLUMNS = [
 # Pre-snap inputs only this loader has, on top of clean.PRESNAP_FEATURES.
 PFF_ONLY_FEATURES = ["jet_motion", "te_alignment", "ol_stance"]
 
+# Part 2 only: PFF's charting of what the defense played. Post-snap, so never a
+# Part 1 input (features/buckets.py doesn't read them).
+DEFENSE_COLUMNS = {
+    "pass_coverage_basic": "coverage_charted",  # e.g. COVER 3 CLOUD
+    "blitz_dog": "blitz",  # 1 = blitz or run blitz (dog)
+    "passrush_players_count": "pass_rushers",  # 0 on runs
+    "def_package": "def_package",  # BASE / NICKEL / DIME / HEAVY
+    "defensive_personnel": "def_personnel",  # DL-LB-DB, e.g. 4-2-5
+}
+# Coverage families for the Part 2 call. Blank coverage (about 1% of plays) has no call.
+COVERAGE_FAMILIES = {
+    "COVER 0": "Cover 0",
+    "COVER 1": "Cover 1", "COVER 1 DOUBLE": "Cover 1",
+    "COVER 2": "Cover 2",
+    "COVER 2 MAN": "Cover 2 man",
+    "COVER 3": "Cover 3", "COVER 3 SEAM": "Cover 3",
+    "COVER 3 CLOUD": "Cover 3", "COVER 3 DBL CLOUD": "Cover 3",
+    "COVER 4": "Cover 4",
+    "COVER 6": "Cover 6",
+    "RED ZONE": "Red zone", "GOAL LINE": "Red zone",
+    "BRACKET": "Other", "PREVENT": "Other", "MISCELLANEOUS": "Other",
+}
+COVERAGES = ["Cover 0", "Cover 1", "Cover 2", "Cover 2 man", "Cover 3", "Cover 4", "Cover 6", "Red zone", "Other"]
+CALLS = [f"{c}{b}" for c in COVERAGES for b in ("", " + blitz")]
+
 
 def read_plays(fields: list[str], seasons=SEASONS) -> pd.DataFrame:
     """Every saved PFF play, with game_id, play_id, season, offense, defense plus `fields`."""
@@ -129,13 +160,21 @@ def play_type(plays: pd.DataFrame) -> pd.Series:
     return pd.Series(labels, index=plays.index).replace({None: pd.NA})
 
 
+def defensive_call(plays: pd.DataFrame) -> pd.DataFrame:
+    """The Part 2 call: coverage family and coverage x blitz (see CALLS). NA when coverage is blank."""
+    coverage = plays["coverage_charted"].map(COVERAGE_FAMILIES)
+    blitz = pd.to_numeric(plays["blitz"], errors="coerce").fillna(0).astype(int) == 1
+    call = coverage + np.where(blitz, " + blitz", "")
+    return pd.DataFrame({"coverage": coverage, "blitz": blitz, "call": call}, index=plays.index)
+
+
 def load_pff_plays(seasons=SEASONS, offenses=P4_TEAMS) -> pd.DataFrame:
     """Real scrimmage plays by `offenses` (None = every team), cleaned like Hub Pro plays.
 
     Same filters as clean.clean(): no penalties that wiped out the play,
     downs 1-4 only, no 2-point tries, kneels or spikes.
     """
-    raw = read_plays([*API_COLUMNS, *LABEL_FIELDS, "two_point_attempt", "pass_result"], seasons)
+    raw = read_plays([*API_COLUMNS, *DEFENSE_COLUMNS, *LABEL_FIELDS, "two_point_attempt", "pass_result"], seasons)
     raw[LABEL] = play_type(raw)  # NA for kneels (PFF's run/pass "X"), kicks, penalties
 
     num = lambda col: pd.to_numeric(raw[col], errors="coerce")  # noqa: E731
@@ -149,12 +188,18 @@ def load_pff_plays(seasons=SEASONS, offenses=P4_TEAMS) -> pd.DataFrame:
     if offenses is not None:
         keep &= raw["offense"].isin(offenses)
 
-    df = raw.loc[keep, ["season", *API_COLUMNS, LABEL]].rename(columns=API_COLUMNS)
+    df = raw.loc[keep, ["season", *API_COLUMNS, *DEFENSE_COLUMNS, LABEL]]
+    df = df.rename(columns={**API_COLUMNS, **DEFENSE_COLUMNS})
     df["tempo"] = df["tempo"].map({True: 1, False: 0})
     df[TEXT_COLUMNS] = df[TEXT_COLUMNS].fillna("").astype(str)
     df[["jet_motion", "te_alignment"]] = df[["jet_motion", "te_alignment"]].replace("", "none")
     df = standardize(df)
     df["success"] = compute_success(df)
+    df[["coverage_charted", "def_package", "def_personnel"]] = (
+        df[["coverage_charted", "def_package", "def_personnel"]].fillna("").astype(str)
+    )
+    df["pass_rushers"] = pd.to_numeric(df["pass_rushers"], errors="coerce").astype("Int64")
+    df[["coverage", "blitz", "call"]] = defensive_call(df)
     df = df.drop(columns=["clock", "no_play"])
     return df.sort_values(["season", "game_date", "game_id", "sort_order"]).reset_index(drop=True)
 

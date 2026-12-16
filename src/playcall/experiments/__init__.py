@@ -18,4 +18,8 @@ reported (see data/splits.py):
 - distance_buckets: finer yards-to-go buckets in the Bayes net.
 - game_time: quarter and game time in the Bayes net (gives MAIN_STRUCTURE).
 - final_table: every model side by side on the same splits.
+
+Part 2 (defensive calls, from PFF charting):
+- part2_calls: how often each call is used and the offense's success against it, by play type.
+- part2_success: the success model, P(success | call, play type, situation).
 """

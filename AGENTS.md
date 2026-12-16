@@ -23,6 +23,7 @@ Start with [docs/project-guide.md](docs/project-guide.md) for the plan and statu
     - `clean.py`: `load_plays()` returns one row per real scrimmage play, with clean column names. `split()` gives train/val/test by season. Also `LABEL`, `PLAY_TYPES`, `compute_success`.
     - `pff_download.py`: fetches PFF API play-by-play (see the data notes below)
     - `pff.py`: `load_pff_plays()` returns the same clean table as `load_plays()` for every P4 offense, with `play_type` built from PFF's post-snap charting (`play_type()`). Those charting fields are for the label only and are dropped on load. `with_staff_labels(pff_plays, hub_plays)`: BYU games with API inputs and staff labels. Use API inputs everywhere: the 2024 Hub Pro exports name backsets differently.
+      Part 2's defensive calls come from PFF charting: `coverage`, `blitz`, `call` (coverage family × blitz, `pff.CALLS`), plus `def_package`, `def_personnel`, `pass_rushers`. They're post-snap: never Part 1 inputs.
     - `splits.py`: `load_splits()` gives `train` (P4 2024), `season` (2025 history for team and game features), `pick` (choices are made here) and `val` (BYU 2025, staff labels), plus `pick_loss()` and `report()`.
 - `features/`: model inputs
     - `buckets.py`: every pre-snap input as a category, and `RareGrouper`. Yards to go comes as `distance_bucket` (3 buckets) and finer `DISTANCE_SCHEMES` (`distance_9` is the main net's). Also `quarter` and `game_time`.
@@ -31,6 +32,7 @@ Start with [docs/project-guide.md](docs/project-guide.md) for the plan and statu
     - Hand-built, compared in the project: `baseline.py`, `cpt.py`, `bayes_net.py` (`STRUCTURES`, `MAIN_STRUCTURE` = the main net, `needs_pff`), `structure.py` (greedy structure search), `dbn.py`, `team.py`
     - `team.py`: `TeamTendency`, the offense as a child of play type, learned from the offense's earlier games (the starting belief). `apply(probs, plays)` adds it to any model's predictions; `plays` must include each offense's season so far. `TeamTendency(**team.MAIN)` is the main setting (by backset > formation).
     - `dbn.py`: `DBN(carry_over=True)` chains each offense's season into one sequence, with `trans_game` between games. Its `predict_proba` also needs the whole season so far.
+    - Part 2: `success.py`, `SuccessModel`: P(offense success | call, play type, situation), hand-built with a hierarchical prior. `success.MAIN` is the picked setting; `table(plays)` gives every call × play type.
     - References, using libraries: `logreg.py` (scikit-learn), `gbt.py` (LightGBM's native API), `two_step.py` (built on logreg; lost to the flat model)
 - `experiments/`: one script per question, each with a `__main__`. `byu_*` use BYU games only (Hub Pro); the rest use P4 data via `load_splits()`.
 - `evaluate.py`: `score()`, `compare()`, `confusion()`, `per_play_log_loss()`

@@ -44,7 +44,7 @@ Steps 1–4 are done. Step 5 is in progress.
     - Keeps only listed columns, so coach and player comments never load
     - Drops penalties that wiped out the play, 2-point tries, kneels, spikes and 1 duplicate
     - `PRESNAP_FEATURES` lists the only columns Part 1 may use
-- [ ] **5. Build Part 1:** predict the play type with 3 models, trained on 2024 and checked on 2025
+- [x] **5. Build Part 1:** predict the play type with 3 models, trained on 2024 and checked on 2025
     - [x] **Scoring:** `evaluate.py` gives accuracy and log loss for all 7 play types, and for run vs. pass (RPO counts as run, gadget is skipped). Guessing evenly scores a log loss of 1.946 for 7 types and 0.693 for run/pass.
     - [x] **Baseline:** guess the most common play for that down and distance. This is the bar to beat. On 2025 it scores **44.2% accuracy and 1.510 log loss**. Run `uv run python -m playcall.experiments.byu_baseline`.
     - [x] **Bayes net (first version, BYU games only):** down + distance → play type → backset, clock state (+ formation, with an edge backset → formation). The CPTs are counts with add-1 smoothing. Run `uv run python -m playcall.experiments.byu_bayes_net`.
@@ -151,9 +151,42 @@ Steps 1–4 are done. Step 5 is in progress.
 
         - Paired standard errors on "vs main" are 0.001–0.004. Logistic regression and the trees get the same information as the main Bayes net (9 distance buckets, quarter); only they also get the game-so-far inputs.
         - **The project's three:** baseline 1.491 → DBN + offense node 1.240 → Bayes net + offense node 1.230. The hand-built Bayes net is the best of the three. Logistic regression with team features ties it (1.222 vs. 1.230); gradient-boosted trees beat it by 0.037.
-- [ ] **6. Build Part 2:** suggest a defensive call
-    - For each situation, measure the success rate of each type of call
-    - Recommend the best one and compare it to what BYU actually called
+- [ ] **6. Build Part 2:** suggest a defensive call, scored by the offense's success rate (lower is better for the defense)
+    - **What a call is** (Option A, decided 2026-12-16): PFF's charting of the defense, the same in every P4 game. A call = **coverage family × pressure**:
+        - Coverage, from `pass_coverage_basic`: Cover 0, Cover 1, Cover 2, Cover 2 man, Cover 3 (with seam / cloud variants), Cover 4, Cover 6, red zone / goal line, other (bracket, prevent, ...)
+        - Pressure, from `blitz_dog`: blitz (or run blitz) or not
+        - That's about 18 calls. Charted on every play, runs included (2024: 100% filled).
+        - Defensive package (base / nickel / dime / heavy, `def_package`) is part of the situation, not the call: it's set by substitution before the call, so a recommendation says "with nickel on the field, call Cover 3, no blitz".
+        - These are post-snap charting fields. They're fine for Part 2 (the call is the defense's own choice), but never Part 1 inputs.
+    - **Plan:**
+        - [x] **a. Load the calls:** `load_pff_plays()` now has `coverage`, `blitz`, `call`, `def_package`, `def_personnel` and `pass_rushers` (Part 2 only; `pff.DEFENSE_COLUMNS`, `pff.CALLS`). Run `uv run python -m playcall.experiments.part2_calls`.
+            - 2024, every game with a P4 team: 68,448 plays with a call. Offense success rate 46.9%. Most used: Cover 3 (19%), Cover 4 (19%), Cover 1 (12%), Cover 3 + blitz (11%), Cover 1 + blitz (9%). Blitz on about a third of plays.
+            - **The best call does depend on the play type**, so Part 1 can matter. Against dropbacks the best common call is Cover 1 (37.7% success vs. 45–48% for Cover 3 / 4 / 6); against outside runs it's Cover 0 + blitz (41.4%); against inside runs, Cover 1 + blitz (47.3%). Between the best and worst call, the offense's success rate differs by 9–19 points for every type except gadget.
+            - **These raw rates are mixed up with the situation.** Red zone coverage looks great against passes (33–36%) and awful against runs (56–57%), because a short field squeezes passes and runs need fewer yards. Cover 2 man is used on obvious passing downs. So the success model (step b) must condition on down, distance and field position.
+            - BYU's 2025 defense uses more Cover 1 than everyone else (18% vs. 10%, 28% vs. 19% with blitz) and less Cover 2 (4% vs. 9%).
+        - [x] **b. Success model** (`models/success.py`, `SuccessModel(**success.MAIN)`). Run `uv run python -m playcall.experiments.part2_success` (under a minute).
+            - Hand-built by counting, each level shrunk toward the one above: situation → play type in that situation → call vs. play type, **adjusted for situation** (successes ÷ the successes the situation and play type predict) → call × type × situation.
+            - Situation = down × 6 distance buckets × field zone (better than 3 buckets: 0.6579 vs. 0.6615). Prior strengths picked on 2025 with BYU's games left out.
+            - Log loss on success (pick set; uniform guess 0.693): overall rate 0.6915 → situation 0.6607 → + play type 0.6586 → **+ call 0.6573** (−0.0013 ± 0.0002 over play type alone). BYU 2025: 0.6871 → 0.6479 → 0.6454 → 0.6422.
+            - **Situation explains most of success; play type and call each add a little, and both are real.** The call's effect is small next to down and distance, as expected.
+            - Logistic regression on the same information (scikit-learn) is slightly worse: 0.6578.
+            - Well calibrated: predicted 22.5% → actual 21.1%, 47.6% → 48.1%, 76.9% → 76.4%.
+            - The call × type × situation level adds nothing (any prior strength past 1000 scores the same): **a call's effect on a play type is about the same in every situation.**
+            - Call effects after adjusting for situation (offense success vs. expected; negative = the call works better):
+                - **Cover 1** is best against passes: −11% vs. dropback, −14% vs. play-action. With a blitz it's also good against runs (−7% inside, −4% outside).
+                - **Cover 0 + blitz** is best against runs: −9% inside, −12% outside, and −9% vs. play-action.
+                - **Cover 2** is the worst against almost everything: +10% vs. dropback, +11% vs. inside run. Only screens do worse against it.
+                - Cover 3 / 4 / 6 are about average: a few % worse vs. passes, about even vs. runs. Red zone coverage and "other" (bracket, prevent) are −9% vs. dropback.
+            - **Caveat:** these are associations. Defenses with better cornerbacks may play more Cover 1, and weaker offenses may draw more blitzes. The model adjusts for situation and play type, not for team quality.
+        - [ ] **c. Recommend:** for each play, expected success of each call = Σ over play types of P(type | pre-snap, Part 1 main model) × P(success | call, type, situation). Recommend the lowest, among calls with enough data in that situation.
+            - Without Part 1 (the league's play mix in that situation instead of P(type | look)): shows what Part 1 adds.
+            - With the trees instead of the Bayes net: how often does the recommendation change?
+        - [ ] **d. Evaluate on 2025** (pick set, then BYU's games):
+            - Does the success model predict well? Log loss and calibration on the calls actually made.
+            - Plays where the defense's call matched the recommendation vs. didn't: success rates within each situation, with standard errors. This is an association, not proof: who calls what isn't random.
+            - The model's expected success of the recommended call vs. the call actually made (model-based, so optimistic).
+            - BYU 2025: how often BYU's charted call matched, and where they differ most.
+        - [ ] **e. Write it up** with calls named only by PFF charting (Cover 3, blitz), never BYU's call names.
 - [ ] **7. Final test on 2026,** run once at the end
 - [ ] **8. Write up and present,** with opponent and call names anonymized
 
@@ -193,13 +226,11 @@ Steps 1–4 are done. Step 5 is in progress.
 - **Logistic regression is a reference, not the main model** (2026-12-11). It's only slightly better, and the project is about Bayes nets and DBNs. It's reported to show how close the net gets.
 - **Code layout** (2026-12-16): `src/playcall/` is split into `data/` (loading, cleaning, `splits.py`), `features/`, `models/` (fit/predict only) and `experiments/` (one script per question, run with `python -m playcall.experiments.<name>`). Model files no longer hold experiment code.
 - **Libraries for the reference models, by hand for the compared ones** (2026-12-16). Logistic regression uses scikit-learn and gradient-boosted trees use LightGBM. The baseline, Bayes net, DBN and offense node stay hand-built: they're what the project compares, and scikit-learn has no general Bayes net or DBN.
+- **Part 2 calls come from PFF's charting** (Option A, 2026-12-16): coverage family × blitz, with the defensive package as part of the situation. PFF charts every P4 game the same way (about 170k plays), while BYU's own call tags cover about 2,500 plays and changed names in 2026.
 - **Main Part 1 model so far: Bayes net (`MAIN_STRUCTURE`) + offense node by look** (2026-12-11; distance buckets and quarter added 2026-12-16). That's `team.MAIN`: backset > formation, nested, s2 = 50. The DBN is kept as the compared model the project plan calls for.
 - **Starting belief = the offense node** (2026-12-11). Settings: the league mix worth 200 plays, last season at 0.1. It's the best and simplest. The DBN's mode carry-over stays in the code as a compared alternative.
 
 ## Still to decide
 
-- [ ] **What counts as a "call" in Part 2?** BYU's call names changed in 2026, so most 2026 calls never appear in 2024–2025.
-    - Option A (recommended): PFF's charting of the defense (coverage, rushers or blitz, personnel). It's charted the same way every year.
-    - Option B: the staff's `COVER` × `DEF Personnel`.
 - [ ] **Staff OK:** check that Hub Pro data can be used for a class project, and what can be shown.
 - [ ] **2026 postseason:** add those games once they're played and tagged.
