@@ -48,20 +48,20 @@ is observed after each snap, this node adds nothing to the DBN's in-game update
 of the mode, so it combines with the DBN exactly: add its log-factor to the
 DBN's prediction.
 
-Settings were picked on P4 2025 with BYU's games left out (see start_belief.py
-and team_situation.py).
+Settings were picked on P4 2025 with BYU's games left out (see experiments/start_belief.py
+and experiments/team_situation.py).
 """
 
 import numpy as np
 import pandas as pd
 
-from playcall.bayes_net import FIXED_VALUES, RARE_COLUMNS, normalize_log
-from playcall.clean import LABEL, PLAY_TYPES
-from playcall.features import RareGrouper, bucket
+from playcall.data.clean import LABEL, PLAY_TYPES
+from playcall.features.buckets import RareGrouper, bucket
+from playcall.models.bayes_net import FIXED_VALUES, RARE_COLUMNS, normalize_log
 
 STRENGTH = 200.0
 LAST_SEASON = 0.1
-# The main offense node: team tendencies by look, nested (picked in team_situation.py).
+# The main offense node: team tendencies by look, nested (picked in experiments/team_situation.py).
 MAIN = dict(situation=["backset", "off_formation"], nested=True, situation_strength=50.0)
 N_TYPES = len(PLAY_TYPES)
 

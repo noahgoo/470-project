@@ -1,10 +1,10 @@
 """PFF API plays: read the downloaded games, label each play's type, and clean
 them into the same table as `clean.load_plays()`.
 
-    from playcall.pff import load_pff_plays
+    from playcall.data.pff import load_pff_plays
     plays = load_pff_plays()    # every P4 offense's real plays, 2024-2026
 
-Run `uv run python -m playcall.pff` to check the result against the Hub Pro
+Run `uv run python -m playcall.data.pff` to check the result against the Hub Pro
 exports on the 39 BYU games.
 
 The play-type label
@@ -30,8 +30,8 @@ import json
 import numpy as np
 import pandas as pd
 
-from playcall.clean import LABEL, compute_success, standardize
-from playcall.pff_download import OUT_DIR, P4_TEAMS, SEASONS
+from playcall.data.clean import LABEL, compute_success, standardize
+from playcall.data.pff_download import OUT_DIR, P4_TEAMS, SEASONS
 
 OUTSIDE_CONCEPTS = {"OUTSIDE ZONE", "PULL LEAD"}
 
@@ -173,7 +173,7 @@ def with_staff_labels(pff_plays: pd.DataFrame, hub_plays: pd.DataFrame) -> pd.Da
 
 
 if __name__ == "__main__":
-    from playcall.clean import PLAY_TYPES, PRESNAP_FEATURES, load_plays
+    from playcall.data.clean import PLAY_TYPES, PRESNAP_FEATURES, load_plays
     from playcall.evaluate import RUN_PASS
 
     hub = load_plays()

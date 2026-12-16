@@ -25,7 +25,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from playcall.clean import PLAY_TYPES
+from playcall.data.clean import PLAY_TYPES
 
 # A model that gives the real play type 0% would score an infinite log loss.
 # Clip to this floor so one bad prediction can't blow up the average.
@@ -98,6 +98,14 @@ def score(y_true: pd.Series, probs: pd.DataFrame) -> dict[str, float]:
         "rp_accuracy": rp_accuracy,
         "rp_log_loss": rp_log_loss,
     }
+
+
+def per_play_log_loss(labels: pd.Series, probs: pd.DataFrame) -> pd.Series:
+    """Each play's log loss (7 types), for paired comparisons and breakdowns.
+    `probs` must cover `labels`' index."""
+    y = labels.map(PLAY_TYPES.index).to_numpy()
+    p = probs.loc[labels.index].to_numpy()[np.arange(len(y)), y]
+    return pd.Series(-np.log(np.clip(p, MIN_PROB, 1)), index=labels.index)
 
 
 def confusion(y_true: pd.Series, probs: pd.DataFrame) -> pd.DataFrame:

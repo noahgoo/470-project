@@ -40,31 +40,31 @@ Steps 1–4 are done. Step 5 is in progress.
 - [x] **1. Export the games** from Hub Pro (All fields, hidden columns on)
 - [x] **2. Check the data:** every game is there, with no duplicates and the tags filled in
 - [x] **3. Set up the project:** Python 3.14 + pandas, managed with `uv`. `load_raw()` reads every game into one table.
-- [x] **4. Load and clean:** `load_plays()` gives one table of 2,486 real plays (train 809 / val 898 / test 779). Run `uv run python -m playcall.clean` for a summary.
+- [x] **4. Load and clean:** `load_plays()` gives one table of 2,486 real plays (train 809 / val 898 / test 779). Run `uv run python -m playcall.data.clean` for a summary.
     - Keeps only listed columns, so coach and player comments never load
     - Drops penalties that wiped out the play, 2-point tries, kneels, spikes and 1 duplicate
     - `PRESNAP_FEATURES` lists the only columns Part 1 may use
 - [ ] **5. Build Part 1:** predict the play type with 3 models, trained on 2024 and checked on 2025
     - [x] **Scoring:** `evaluate.py` gives accuracy and log loss for all 7 play types, and for run vs. pass (RPO counts as run, gadget is skipped). Guessing evenly scores a log loss of 1.946 for 7 types and 0.693 for run/pass.
-    - [x] **Baseline:** guess the most common play for that down and distance. This is the bar to beat. On 2025 it scores **44.2% accuracy and 1.510 log loss**. Run `uv run python -m playcall.baseline`.
-    - [x] **Bayes net (first version, BYU games only):** down + distance → play type → backset, clock state (+ formation, with an edge backset → formation). The CPTs are counts with add-1 smoothing. Run `uv run python -m playcall.bayes_net`.
+    - [x] **Baseline:** guess the most common play for that down and distance. This is the bar to beat. On 2025 it scores **44.2% accuracy and 1.510 log loss**. Run `uv run python -m playcall.experiments.byu_baseline`.
+    - [x] **Bayes net (first version, BYU games only):** down + distance → play type → backset, clock state (+ formation, with an edge backset → formation). The CPTs are counts with add-1 smoothing. Run `uv run python -m playcall.experiments.byu_bayes_net`.
         - Best on 2025: **47.1% accuracy, 1.437 log loss** (backset + clock), or **50.9% / 1.444** with the formation edge
         - Run vs. pass on 2025: baseline 63.2%, Bayes net 69.8%, and **71.9%** with the formation edge
         - Using all 11 inputs as independent children is worse than the baseline (1.833). Personnel, formation and backset overlap, so the net counts the same evidence several times and gets overconfident.
-    - [x] **DBN (first version, BYU games only):** the same net for each play, plus a hidden "mode" that carries from play to play. Filter it forward through each game. Learn it with EM. Run `uv run python -m playcall.dbn`.
+    - [x] **DBN (first version, BYU games only):** the same net for each play, plus a hidden "mode" that carries from play to play. Filter it forward through each game. Learn it with EM. Run `uv run python -m playcall.experiments.byu_dbn`.
         - 2 modes on 2025 (avg of 5 seeds): **51.0% accuracy, 1.440 log loss, 71.6% run/pass**. That's a tie with the Bayes net; 3 modes is slightly worse.
         - The modes it learns are game-level, not in-game: "pass-heavy game" (52% pass) vs. "run-heavy game" (39%), and the mode almost never switches mid-game.
         - It's worse over the first 25 plays (still figuring out the opponent) and better after play 45 (1.314 vs. 1.339 log loss).
-    - [x] **Play type for PFF API games:** those games have no staff Play Code, so `pff.py` builds the label from PFF's charting (run/pass, RPO, play-action, screen flags and the run concept). Run `uv run python -m playcall.pff`.
+    - [x] **Play type for PFF API games:** those games have no staff Play Code, so `pff.py` builds the label from PFF's charting (run/pass, RPO, play-action, screen flags and the run concept). Run `uv run python -m playcall.data.pff`.
         - Matches the staff's label on **88.4%** of BYU plays, and run vs. pass on **98.3%**
         - Staff call a play RPO only when the QB threw. A handed-off RPO counts as an inside or outside run.
         - Most misses are inside vs. outside runs (power and outside zone are judgment calls) and screen vs. dropback
-    - [x] **Train on all P4 games:** `load_pff_plays()` gives the same clean table for every P4 offense (58,758 plays in 2024 vs. 808 from BYU games). Run `uv run python -m playcall.p4`.
+    - [x] **Train on all P4 games:** `load_pff_plays()` gives the same clean table for every P4 offense (58,758 plays in 2024 vs. 808 from BYU games). Run `uv run python -m playcall.experiments.p4_training`.
         - Scored on BYU's 2025 opponents (staff labels), training on all P4 instead of BYU games only:
             - Bayes net (formation edge): log loss **1.437 → 1.332**, accuracy 51.4% → 51.2%, run/pass 71.7% → **72.5%**
             - DBN, 2 modes: log loss **1.435 → 1.329**, accuracy 51.6% → **52.6%**, run/pass 72.5% (same)
             - Down + distance baseline: 1.511 → 1.489
-    - [x] **Re-pick the Bayes net inputs on P4 data:** greedy search in `structure.py`. Train on P4 2024, pick on P4 2025 with BYU's games left out. Run `uv run python -m playcall.structure` (under a minute).
+    - [x] **Re-pick the Bayes net inputs on P4 data:** greedy search in `structure.py`. Train on P4 2024, pick on P4 2025 with BYU's games left out. Run `uv run python -m playcall.experiments.structure_search` (under a minute).
         - Each round tries every one-step change (add an input, add an edge between inputs, add a parent of play type) and keeps the best. It stops when nothing helps by 0.001.
         - Picked, in order: backset (given down), formation (given backset), clock (given down), score, field zone as a parent of play type, tempo, and one more edge
         - Picked net: play type ← down, distance, field zone. Children: backset ← down, formation ← backset, clock ← down + previous play, score ← previous play, tempo ← score. Add-1 smoothing was best.
@@ -72,7 +72,7 @@ Steps 1–4 are done. Step 5 is in progress.
         - On BYU 2025: 51.2% / 1.330, a tie with the old net (1.332). The difference is far smaller than the noise on 898 plays.
         - The same net trained on BYU games only does badly (1.558). A richer net needs the bigger data.
         - DBN on the picked net, P4 2025: 52.9% / 1.305 / 73.5%, only slightly better than the Bayes net alone
-    - [x] **Starting belief from the opponent's earlier games:** two ways, compared in `start_belief.py`. Run `uv run python -m playcall.start_belief` (about 2.5 min).
+    - [x] **Starting belief from the opponent's earlier games:** two ways, compared in `start_belief.py`. Run `uv run python -m playcall.experiments.start_belief` (about 2.5 min).
         - **Way 1, DBN mode carry-over** (`DBN(carry_over=True)`): each offense's season is one long sequence. A second transition table, learned by EM, carries the mode from the end of one game into the next.
             - Barely helps: 1.296 → 1.295 on the pick set (4 modes; 2, 3 and 6 modes are no better)
             - The modes EM learns are mostly in-game situations (32% and 65% pass, which reset each game). The two that carry over have nearly the same pass share (47% and 48%). A few shared modes can't describe 68 different offenses.
@@ -87,30 +87,30 @@ Steps 1–4 are done. Step 5 is in progress.
         - Pick set: Bayes net **53.7% / 1.278 / 74.1% run/pass** (was 52.8% / 1.304 / 73.5%)
         - **+ offense node: 53.8% / 1.263 / 74.2%**, the best so far. DBN versions land at 1.266–1.271; the offense node still beats the DBN.
         - BYU 2025 (staff labels): Bayes net + offense node **54.2% / 1.288 / 73.9%** (was 51.6% / 1.321 / 72.3%)
-    - [x] **Team tendencies by situation:** the offense node now learns each team's mix within a situation S, not just overall (`TeamTendency(situation=...)` in `team.py`). Run `uv run python -m playcall.team_situation` (under a minute).
+    - [x] **Team tendencies by situation:** the offense node now learns each team's mix within a situation S, not just overall (`TeamTendency(situation=...)` in `team.py`). Run `uv run python -m playcall.experiments.team_situation` (under a minute).
         - The node's factor becomes the team's mix in S ÷ the league's mix in S
         - **Hierarchical prior:** each level is pulled toward the level above, worth s2 plays: team overall → team × backset → team × backset × formation. A look the team has rarely shown falls back to its overall tilt.
         - Which situation matters? **The offensive look, not down and distance.** Backset alone: 1.263 → 1.249. Backset + formation: 1.241. Down, distance, field zone and score each help by less than 0.002.
         - Nested (backset > formation, s2 = 50) is slightly better than flat (1.239 vs. 1.241). A third column (jet motion or personnel) adds only about 0.001.
         - Pick set: **54.7% / 1.239 / 74.7% run/pass** (overall offense node: 53.8% / 1.263 / 74.2%)
         - BYU 2025: **53.9% / 1.276 / 74.6%**. The flat version gets 55.1% / 1.277 / 74.1%; the accuracy gap is noise on 898 plays.
-    - [x] **Logistic regression as a reference** (`logreg.py`). First hand-coded in numpy, now scikit-learn's `LogisticRegression` (2026-12-16): same objective, same results to 4 decimals (pick set 1.2735 / 1.2298 / 1.2208 for plain / + team / + team + game), and a fit takes 2–3 s instead of about 15. Run `uv run python -m playcall.logreg` (under a minute).
+    - [x] **Logistic regression as a reference** (`logreg.py`). First hand-coded in numpy, now scikit-learn's `LogisticRegression` (2026-12-16): same objective, same results to 4 decimals (pick set 1.2735 / 1.2298 / 1.2208 for plain / + team / + team + game), and a fit takes 2–3 s instead of about 15. Run `uv run python -m playcall.experiments.logreg_reference` (under a minute).
         - Multinomial (softmax) regression on one-hots of the same 14 inputs, plus down × distance × field zone. Optionally, the offense node's 7 log-factors as numeric team features. L2 regularization (1e-4, picked on the pick set), fit with full-batch Adam.
         - It's *discriminative*: it learns P(type | inputs) directly, so overlapping inputs share weight in the fit instead of needing edges
         - Without team info: 53.5% / 1.274 / 74.1% on the pick set, vs. the Bayes net's 53.7% / 1.278 / 74.1%. **A tie.**
         - With team features: **54.8% / 1.230 / 74.9%** on the pick set, vs. 54.7% / 1.239 / 74.7% for Bayes net + offense node. BYU 2025: 54.2% / 1.272 / 75.0% vs. 53.9% / 1.276 / 74.6%.
         - Its small edge with team features comes from fitting per-type weights jointly (e.g. a team's inside-run tendency counts against outside run). It doesn't come from simply re-weighting the team factor: scaling the factor in the Bayes net changes log loss by under 0.001.
-    - [x] **Game-so-far inputs for logistic regression** (`game.py`, `LogReg(game=...)`). Run `uv run python -m playcall.game` (about 3 min).
+    - [x] **Game-so-far inputs for logistic regression** (`game.py`, `LogReg(game=...)`). Run `uv run python -m playcall.experiments.game_so_far` (about a minute).
         - From the offense's earlier plays in this game: previous play type, whether it succeeded, play number in the drive (1, 2, 3, 4+), the first 15 plays vs. the rest, and the game's play mix so far (7 log-factors shrunk toward the league mix, like the offense node's). The PFF loader now reads `drive_id` and `drive_play` for this.
         - **It helps.** Pick set: **55.0% / 1.221 / 75.1%** (LR + team features: 54.8% / 1.230 / 74.9%). The paired difference is −0.008 ± 0.0007, so it's real. BYU 2025: 54.1% / **1.261** / 76.2% (was 54.2% / 1.272 / 75.0%).
         - Almost all of the gain is the game's play mix. The 5 categorical inputs together add only 0.0004. The last two play types together (`prev2_type`, about 50 values) overfit, so they're left out (1.2219 → 1.2208 without them).
         - Prior strength: 25 to 100 plays all score within 0.0006; 100 is used. L2 1e-3 was worse than 1e-4 everywhere.
-    - [x] **Two-step prediction** (`two_step.py`): P(type) = P(group) × P(type | group), with a logistic regression for each step (team features on). Run `uv run python -m playcall.two_step` (about 1 min).
+    - [x] **Two-step prediction** (`two_step.py`): P(type) = P(group) × P(type | group), with a logistic regression for each step (team features on). Run `uv run python -m playcall.experiments.two_step_vs_flat` (about 1 min).
         - Three groupings: run / pass (RPO with the runs), RPO with the passes, and "run action" (runs, RPO and play-action vs. dropback and screen). Gadget is its own group.
         - **It doesn't help.** Pick set: flat 54.8% / 1.230 / 74.9%; two-step 54.4–54.8% / 1.233–1.238 / 74.2–74.8%. Even run/pass accuracy is lower. BYU 2025 is a tie within noise (1.272 flat vs. 1.273–1.275).
         - By play type, two-step gains a little on outside run and screen and loses on dropback and inside run, the common types.
         - Why: the flat softmax already shares one set of inputs across all 7 types. Splitting it into 3 fits gives step 2 fewer plays to learn from and gains nothing the flat model couldn't already express.
-    - [x] **Gradient-boosted trees as a second reference** (`gbt.py`, LightGBM). Run `uv run python -m playcall.gbt` (about 5 min).
+    - [x] **Gradient-boosted trees as a second reference** (`gbt.py`, LightGBM). Run `uv run python -m playcall.experiments.gbt_reference` (about 5 min).
         - Sums hundreds of small trees, each fit to the current errors, so it finds combinations of inputs on its own. Same inputs as logistic regression (categories split natively), plus team and game-so-far features. The number of trees comes from early stopping on 20% of the 2024 games; tree size was picked on the pick set (15 leaves, at least 200 plays per leaf; bigger trees overfit).
         - **Same inputs: a tie with logistic regression** (pick set 1.224 vs. 1.221). Trees don't find interactions the linear model misses in the bucketed inputs.
         - **With the raw numbers behind the buckets** (distance, yards to goal, score, quarter, clock, previous gain, timeouts): **55.9% / 1.201 / 76.1%** on the pick set, −0.020 ± 0.0015 vs. logistic regression. BYU 2025: 55.7% / 1.228 / 77.2%.
@@ -156,6 +156,7 @@ Steps 1–4 are done. Step 5 is in progress.
 - **Make model choices on P4 2025 with BYU's games left out** (2026-12-11). That's about 56,500 plays, precise enough to separate close models, and it keeps the BYU validation games from steering the choices. BYU 2025 (staff labels) is still reported as the real target.
 - **Main Bayes net:** the one picked on P4 data with the extra PFF inputs (`STRUCTURES["picked on P4, more inputs (structure.py)"]`, 2026-12-11). It's better than the earlier P4 pick on both the pick set (1.278 vs. 1.304) and BYU 2025 (1.295 vs. 1.330). The earlier picks stay in `STRUCTURES` so their numbers can be reproduced.
 - **Logistic regression is a reference, not the main model** (2026-12-11). It's only slightly better, and the project is about Bayes nets and DBNs. It's reported to show how close the net gets.
+- **Code layout** (2026-12-16): `src/playcall/` is split into `data/` (loading, cleaning, `splits.py`), `features/`, `models/` (fit/predict only) and `experiments/` (one script per question, run with `python -m playcall.experiments.<name>`). Model files no longer hold experiment code.
 - **Libraries for the reference models, by hand for the compared ones** (2026-12-16). Logistic regression uses scikit-learn and gradient-boosted trees use LightGBM. The baseline, Bayes net, DBN and offense node stay hand-built: they're what the project compares, and scikit-learn has no general Bayes net or DBN.
 - **Main Part 1 model so far: Bayes net + offense node by look** (2026-12-11). That's `team.MAIN`: backset > formation, nested, s2 = 50. The DBN is kept as the compared model the project plan calls for.
 - **Starting belief = the offense node** (2026-12-11). Settings: the league mix worth 200 plays, last season at 0.1. It's the best and simplest. The DBN's mode carry-over stays in the code as a compared alternative.

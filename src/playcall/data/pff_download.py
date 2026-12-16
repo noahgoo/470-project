@@ -1,7 +1,7 @@
 """Download PFF play-by-play for every game with a P4 team, 2024-2026.
 
-    uv run python -m playcall.pff_download --limit 20   # a test batch
-    uv run python -m playcall.pff_download              # everything left
+    uv run python -m playcall.data.pff_download --limit 20   # a test batch
+    uv run python -m playcall.data.pff_download              # everything left
 
 Saves one file per game: data/raw/pff/<season>/<game_id>.json.gz (gitignored).
 Games already saved are skipped, so it's safe to stop and rerun at any time.
@@ -31,7 +31,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from playcall.data import PROJECT_ROOT
+from playcall.data.hub import PROJECT_ROOT
 
 API = "https://api.profootballfocus.com"
 OUT_DIR = PROJECT_ROOT / "data" / "raw" / "pff"

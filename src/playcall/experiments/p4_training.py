@@ -11,20 +11,20 @@ Scored two ways, both 2025:
 
 Inputs always come from the PFF API (see pff.with_staff_labels).
 
-Run `uv run python -m playcall.p4`.
+Run `uv run python -m playcall.experiments.p4_training`.
 """
 
 import time
 
 import numpy as np
 
-from playcall.baseline import DownDistanceBaseline, PriorBaseline
-from playcall.bayes_net import STRUCTURES, BayesNet
-from playcall.clean import LABEL, load_plays
-from playcall.dbn import DBN
+from playcall.data.clean import LABEL, load_plays
+from playcall.data.pff import load_pff_plays, with_staff_labels
+from playcall.data.pff_download import P4_TEAMS
 from playcall.evaluate import compare, score
-from playcall.pff import load_pff_plays, with_staff_labels
-from playcall.pff_download import P4_TEAMS
+from playcall.models.baseline import DownDistanceBaseline, PriorBaseline
+from playcall.models.bayes_net import STRUCTURES, BayesNet
+from playcall.models.dbn import DBN
 
 DBN_SEEDS = range(3)
 

@@ -15,21 +15,19 @@ BYU 2025 (staff labels) is reported.
 3. The best pair as a nested hierarchy instead (team -> team x first column ->
    team x both columns). A third column adds only ~0.001, so it stops at two.
 
-Run `uv run python -m playcall.team_situation` (a few minutes).
+Run `uv run python -m playcall.experiments.team_situation` (a few minutes).
 """
 
-import itertools
 import time
 
 import numpy as np
 import pandas as pd
 
-from playcall.bayes_net import STRUCTURES, BayesNet
-from playcall.clean import LABEL, load_plays
-from playcall.evaluate import compare, score
-from playcall.pff import load_pff_plays, with_staff_labels
-from playcall.pff_download import P4_TEAMS
-from playcall.team import TeamTendency
+from playcall.data.clean import LABEL
+from playcall.data.splits import load_splits
+from playcall.evaluate import score
+from playcall.models.bayes_net import STRUCTURES, BayesNet
+from playcall.models.team import TeamTendency
 
 NET = STRUCTURES["picked on P4, more inputs (structure.py)"]
 SITUATIONS = [
@@ -41,13 +39,8 @@ STRENGTHS = [10, 25, 50, 100, 200]
 
 if __name__ == "__main__":
     start = time.monotonic()
-    pff = load_pff_plays(offenses=None)
-    byu = with_staff_labels(pff, load_plays())
-    train = pff[pff["offense"].isin(P4_TEAMS) & (pff["season"] == 2024)]
-    opponents = set(byu.loc[byu["season"] == 2025, "offense"])
-    season = pff[(pff["season"] == 2025) & pff["offense"].isin(P4_TEAMS | opponents)].set_index("play_id", drop=False)
-    pick = season[season["offense"].isin(P4_TEAMS) & ~season["game_id"].isin(byu["game_id"])]
-    val = byu[byu["season"] == 2025].set_index("play_id", drop=False)
+    splits = load_splits()
+    train, season, pick = splits.train, splits.season, splits.pick
 
     net_probs = BayesNet(**NET).fit(train).predict_proba(season)
 
@@ -110,7 +103,5 @@ if __name__ == "__main__":
         f"Bayes net + offense node by {' + '.join(best_situation)} (flat)": flat.apply(net_probs, season),
         f"Bayes net + offense node by {' > '.join(best_situation)} (nested)": nested_team.apply(net_probs, season),
     }
-    for name, plays in [("P4 2025, BYU games left out (PFF-rule labels)", pick), ("BYU 2025 (staff labels)", val)]:
-        print(f"Scored on {name}:")
-        print(compare({m: score(plays[LABEL], p.loc[plays.index]) for m, p in models.items()}).to_string(), "\n")
+    splits.report(models)
     print(f"({time.monotonic() - start:.0f}s)")

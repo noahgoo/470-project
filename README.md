@@ -15,5 +15,5 @@ uv sync
 Put the Hub Pro CSV exports in `data/raw/`. They're gitignored and never committed.
 
 ```sh
-uv run python -c "from playcall.data import load_raw; print(load_raw().shape)"
+uv run python -c "from playcall.data.hub import load_raw; print(load_raw().shape)"
 ```

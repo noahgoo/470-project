@@ -1,0 +1,18 @@
+"""One script per question. Run each with `uv run python -m playcall.experiments.<name>`.
+
+BYU games only (Hub Pro plays and staff labels), the first models:
+- byu_baseline: prior vs. down + distance.
+- byu_bayes_net: the Bayes net structures.
+- byu_dbn: the DBN with 1-3 hidden modes.
+
+All P4 offenses (PFF API plays). Choices are made on the pick set, BYU 2025 is
+reported (see data/splits.py):
+- p4_training: BYU-only vs. all-P4 training data, every model.
+- structure_search: greedy search for the Bayes net structure.
+- start_belief: DBN mode carry-over vs. the offense node.
+- team_situation: the offense node by situation (team.MAIN).
+- logreg_reference: logistic regression vs. the Bayes net.
+- game_so_far: game-so-far inputs for logistic regression.
+- two_step_vs_flat: two-step vs. flat prediction.
+- gbt_reference: gradient-boosted trees vs. logistic regression.
+"""

@@ -21,16 +21,15 @@ for each of the 7 play types t,
 
 then divide by the sum of the 7 scores. That's Bayes' rule.
 
-Run `uv run python -m playcall.bayes_net` to compare structures on 2025.
+Structures are compared in experiments/byu_bayes_net.py (BYU games only) and
+experiments/p4_training.py (all P4 offenses).
 """
 
 import numpy as np
 import pandas as pd
 
-from playcall.clean import LABEL, PLAY_TYPES, load_plays, split
-from playcall.cpt import fit_cpt, lookup
-from playcall.evaluate import compare, confusion, score
-from playcall.features import (
+from playcall.data.clean import LABEL, PLAY_TYPES
+from playcall.features.buckets import (
     CLOCK_STATES,
     DISTANCE_BUCKETS,
     FIELD_ZONES,
@@ -40,6 +39,7 @@ from playcall.features import (
     RareGrouper,
     bucket,
 )
+from playcall.models.cpt import fit_cpt, lookup
 
 # Columns with many raw values: rare ones are grouped into "other".
 RARE_COLUMNS = [
@@ -198,26 +198,3 @@ def needs_pff(structure: dict) -> bool:
     used = set(structure.get("children", [])) | set(structure.get("type_parents", []))
     used |= {p for ps in structure.get("extra_parents", {}).values() for p in ps}
     return bool(used & set(PFF_ONLY_INPUTS))
-
-
-if __name__ == "__main__":
-    from playcall.baseline import DownDistanceBaseline
-
-    parts = split(load_plays())
-    train, val = parts["train"], parts["val"]
-
-    results = {"baseline: down + distance": score(val[LABEL], DownDistanceBaseline().fit(train).predict_proba(val))}
-    models = {}
-    for name, kwargs in STRUCTURES.items():
-        if needs_pff(kwargs):
-            continue  # Hub Pro plays don't have the PFF-only inputs; see p4.py
-        models[name] = BayesNet(**kwargs).fit(train)
-        results[name] = score(val[LABEL], models[name].predict_proba(val))
-
-    print(f"Trained on {len(train)} plays (2024), scored on {len(val)} plays (2025).\n")
-    print(compare(results).to_string())
-
-    best = min(models, key=lambda n: results[n]["log_loss"])
-    print(f"\nBest by log loss: {best}")
-    print("Real play type (rows) vs top guess (columns), 2025")
-    print(confusion(val[LABEL], models[best].predict_proba(val)).to_string())

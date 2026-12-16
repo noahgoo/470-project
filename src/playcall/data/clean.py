@@ -1,6 +1,6 @@
 """Step 4: turn the raw Hub Pro exports into one clean table of real plays.
 
-Run `uv run python -m playcall.clean` to print a summary.
+Run `uv run python -m playcall.data.clean` to print a summary.
 
 What cleaning does:
 1. Keeps only the columns listed in COLUMNS. Everything else, including the
@@ -13,7 +13,7 @@ What cleaning does:
 
 import pandas as pd
 
-from playcall.data import load_raw
+from playcall.data.hub import load_raw
 
 # Raw column -> clean name. Grouped by what they're for.
 COLUMNS = {

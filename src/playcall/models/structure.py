@@ -20,7 +20,7 @@ without that move missed it and picked a worse net.
 Stop when the best change helps by less than MIN_GAIN. Changes that would make
 a cycle are skipped.
 
-Run `uv run python -m playcall.structure` (under a minute).
+Run it with `uv run python -m playcall.experiments.structure_search` (under a minute).
 """
 
 import time
@@ -28,12 +28,10 @@ import time
 import numpy as np
 import pandas as pd
 
-from playcall.bayes_net import PFF_INPUTS, PLAY_TYPE_PARENTS, BayesNet, child_factor, normalize_log
-from playcall.clean import LABEL, PLAY_TYPES, load_plays
-from playcall.cpt import fit_cpt, lookup
+from playcall.data.clean import LABEL, PLAY_TYPES
 from playcall.evaluate import MIN_PROB
-from playcall.pff import load_pff_plays, with_staff_labels
-from playcall.pff_download import P4_TEAMS
+from playcall.models.bayes_net import PFF_INPUTS, PLAY_TYPE_PARENTS, BayesNet, child_factor, normalize_log
+from playcall.models.cpt import fit_cpt, lookup
 
 MIN_GAIN = 0.001
 ALPHA = 1.0  # smoothing during the search; tuned on the final structure (ALPHAS)
@@ -116,50 +114,3 @@ def greedy(search: Search) -> tuple[tuple, dict, list]:
         path.append((desc, loss, acc))
         print(f"  {desc:45} log loss {loss:.4f}, accuracy {acc:.1%}  ({len(tried)} tried, {time.monotonic() - start:.0f}s)")
     return type_parents, children, path
-
-
-if __name__ == "__main__":
-    from playcall.evaluate import compare, score
-
-    pff = load_pff_plays(offenses=None)
-    byu = with_staff_labels(pff, load_plays())
-    p4 = pff[pff["offense"].isin(P4_TEAMS)]
-    train = p4[p4["season"] == 2024]
-    pick = p4[(p4["season"] == 2025) & ~p4["game_id"].isin(byu["game_id"])]
-    print(f"Train: {len(train):,} P4 plays (2024). Pick on: {len(pick):,} P4 plays (2025, BYU games left out).\n")
-
-    type_parents, children, path = greedy(Search(train, pick))
-
-    print("\nSmoothing (alpha) for the picked structure, log loss on the pick set:")
-    by_alpha = {a: Search(train, pick, a).log_loss(type_parents, children)[0] for a in ALPHAS}
-    print("  " + ", ".join(f"{a:g}: {loss:.4f}" for a, loss in by_alpha.items()))
-    alpha = min(by_alpha, key=by_alpha.get)
-
-    structure = dict(
-        children=list(children),
-        extra_parents={c: list(e) for c, e in children.items() if e},
-        type_parents=list(type_parents),
-        alpha=alpha,
-    )
-    print(f"\nPicked structure:\n  {structure}")
-
-    # Rebuild it as a real BayesNet: it must match the search's score exactly.
-    net = BayesNet(**structure).fit(train)
-    check = Search(train, pick, alpha)
-    probs = net.predict_proba(pick).to_numpy()
-    p_true = np.clip(probs[np.arange(len(check.y)), check.y], MIN_PROB, 1)
-    print(f"BayesNet rebuild matches the search: {np.isclose(-np.log(p_true).mean(), by_alpha[alpha])}")
-
-    val = byu[byu["season"] == 2025]
-    print(f"\nScored on BYU 2025 ({len(val)} plays, staff labels), trained on all P4 2024:")
-    old = BayesNet(**{"alpha": 3.0, "children": ["backset", "clock_state", "off_formation"],
-                      "extra_parents": {"off_formation": ["backset"]}}).fit(train)
-    print(compare({
-        "old pick (formation edge, picked on BYU)": score(val[LABEL], old.predict_proba(val)),
-        "new pick (picked on P4)": score(val[LABEL], net.predict_proba(val)),
-    }).to_string())
-    print("\nSame two, on the P4 pick set (PFF-rule labels):")
-    print(compare({
-        "old pick (formation edge, picked on BYU)": score(pick[LABEL], old.predict_proba(pick)),
-        "new pick (picked on P4)": score(pick[LABEL], net.predict_proba(pick)),
-    }).to_string())

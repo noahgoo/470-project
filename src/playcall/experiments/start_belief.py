@@ -14,7 +14,7 @@ Scored on:
 - P4 2025 with BYU's games left out (PFF-rule labels): used for choices
 - BYU 2025 (staff labels): the real target, reported
 
-Run `uv run python -m playcall.start_belief` (a few minutes).
+Run `uv run python -m playcall.experiments.start_belief` (a few minutes).
 """
 
 import time
@@ -22,13 +22,12 @@ import time
 import numpy as np
 import pandas as pd
 
-from playcall.bayes_net import STRUCTURES, BayesNet
-from playcall.clean import LABEL, PLAY_TYPES, load_plays
-from playcall.dbn import DBN
-from playcall.evaluate import MIN_PROB, compare, score
-from playcall.pff import load_pff_plays, with_staff_labels
-from playcall.pff_download import P4_TEAMS
-from playcall.team import TeamTendency
+from playcall.data.clean import LABEL
+from playcall.data.splits import load_splits
+from playcall.evaluate import compare, per_play_log_loss, score
+from playcall.models.bayes_net import STRUCTURES, BayesNet
+from playcall.models.dbn import DBN
+from playcall.models.team import TeamTendency
 
 NET = STRUCTURES["picked on P4, more inputs (structure.py)"]
 N_MODES = 4  # best of 2, 3, 4, 6 on the pick set (1.296 / 1.297 / 1.296 / 1.296 fresh each game)
@@ -36,25 +35,11 @@ SEEDS = range(3)
 RESTARTS = 5
 
 
-def per_play_log_loss(labels: pd.Series, probs: pd.DataFrame) -> pd.Series:
-    y = labels.map(PLAY_TYPES.index).to_numpy()
-    p = probs.loc[labels.index].to_numpy()[np.arange(len(y)), y]
-    return pd.Series(-np.log(np.clip(p, MIN_PROB, 1)), index=labels.index)
-
-
 if __name__ == "__main__":
     start = time.monotonic()
-    pff = load_pff_plays(offenses=None)
-    byu = with_staff_labels(pff, load_plays())
-    train = pff[pff["offense"].isin(P4_TEAMS) & (pff["season"] == 2024)]
-
-    # Every 2025 play by a P4 offense or a BYU opponent: the full season, for the history.
-    opponents = set(byu.loc[byu["season"] == 2025, "offense"])
-    season = pff[(pff["season"] == 2025) & pff["offense"].isin(P4_TEAMS | opponents)]
-    season = season.set_index("play_id", drop=False)
-
-    pick = season[season["offense"].isin(P4_TEAMS) & ~season["game_id"].isin(byu["game_id"])]
-    val = byu[byu["season"] == 2025].set_index("play_id", drop=False)
+    # season: every 2025 play by a P4 offense or a BYU opponent, for the history.
+    splits = load_splits()
+    train, season, pick, val = splits.train, splits.season, splits.pick, splits.val
     print(f"Train: {len(train):,} P4 plays (2024). Pick set: {len(pick):,} plays. BYU 2025: {len(val)} plays.\n")
 
     # 1. Pick the offense node's prior strength and last-season weight.

@@ -19,16 +19,15 @@ the Bayes net's independence assumptions cost.
 - `classes` and `fit(train, y)` let it predict other labels, e.g. run vs. pass
   (two_step.py). Rows where y is missing still feed the team and game counts.
 - Fit: minimize average cross-entropy + L2/2 * sum of squared weights (the
-  intercepts b aren't penalized). scikit-learn's C is 1 / (L2 * number of plays).
+  intercepts b aren't penalized). scikit-learn's alpha is L2 * number of plays.
 
 The first version was hand-coded in numpy (softmax, its gradient, Adam). It
 was swapped for scikit-learn's solver, which fits the same objective to
 convergence (see the project guide for the check).
 
-Run `uv run python -m playcall.logreg` (about a minute).
+Compared with the Bayes net in experiments/logreg_reference.py.
 """
 
-import time
 
 import numpy as np
 import pandas as pd
@@ -36,14 +35,11 @@ from scipy import sparse
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import OneHotEncoder
 
-from playcall.bayes_net import PFF_INPUTS, RARE_COLUMNS, STRUCTURES, BayesNet
-from playcall.clean import LABEL, PLAY_TYPES, load_plays
-from playcall.evaluate import compare, score
-from playcall.features import RareGrouper, bucket
-from playcall.game import GAME_INPUTS, game_features
-from playcall.pff import load_pff_plays, with_staff_labels
-from playcall.pff_download import P4_TEAMS
-from playcall.team import MAIN, TeamTendency
+from playcall.data.clean import LABEL, PLAY_TYPES
+from playcall.features.buckets import RareGrouper, bucket
+from playcall.features.game import GAME_INPUTS, game_features
+from playcall.models.bayes_net import PFF_INPUTS, RARE_COLUMNS
+from playcall.models.team import TeamTendency
 
 INTERACTIONS = [["down", "distance_bucket", "field_zone"]]
 
@@ -103,7 +99,7 @@ class LogReg:
         fitted = y.notna().to_numpy()
         cols, numeric, y = cols[fitted], numeric[fitted], y[fitted].to_numpy()
         self.encoder = OneHotEncoder(handle_unknown="ignore").fit(cols.to_numpy())
-        self.model = LogisticRegression(C=1 / (self.l2 * len(y)), max_iter=self.max_iter)
+        self.model = LogisticRegression(alpha=self.l2 * len(y), max_iter=self.max_iter)
         self.model.fit(self._matrix(cols, numeric), y)
         self.train_log_loss = -np.mean(np.log(self.model.predict_proba(self._matrix(cols, numeric))[
             np.arange(len(y)), np.searchsorted(self.model.classes_, y)]))
@@ -114,45 +110,3 @@ class LogReg:
         cols, numeric = self._frame(plays)
         probs = pd.DataFrame(self.model.predict_proba(self._matrix(cols, numeric)), columns=self.model.classes_)
         return probs[self.classes].set_axis(plays.index)
-
-
-if __name__ == "__main__":
-    start = time.monotonic()
-    pff = load_pff_plays(offenses=None)
-    byu = with_staff_labels(pff, load_plays())
-    train = pff[pff["offense"].isin(P4_TEAMS) & (pff["season"] == 2024)]
-    opponents = set(byu.loc[byu["season"] == 2025, "offense"])
-    season = pff[(pff["season"] == 2025) & pff["offense"].isin(P4_TEAMS | opponents)].set_index("play_id", drop=False)
-    pick = season[season["offense"].isin(P4_TEAMS) & ~season["game_id"].isin(byu["game_id"])]
-    val = byu[byu["season"] == 2025].set_index("play_id", drop=False)
-
-    def pick_loss(probs: pd.DataFrame) -> float:
-        return score(pick[LABEL], probs.loc[pick.index])["log_loss"]
-
-    # 1. Pick the L2 strength, without and with team features.
-    print("L2 strength vs pick-set log loss:")
-    best = {}
-    for label, team in [("no team features", None), ("with team features", MAIN)]:
-        losses = {}
-        for l2 in (1e-5, 1e-4, 1e-3, 1e-2):
-            model = LogReg(l2=l2, team=team).fit(train)
-            losses[l2] = pick_loss(model.predict_proba(season))
-            print(f"  {label:20} L2 {l2:g}: {losses[l2]:.4f}  (training loss {model.train_log_loss:.4f})")
-        best[label] = min(losses, key=losses.get)
-    print(f"({time.monotonic() - start:.0f}s)\n")
-
-    # 2. Compare with the Bayes net, same inputs and team tendencies.
-    net = BayesNet(**STRUCTURES["picked on P4, more inputs (structure.py)"]).fit(train).predict_proba(season)
-    team = TeamTendency(**MAIN).fit(train)
-    lr_plain = LogReg(l2=best["no team features"]).fit(train).predict_proba(season)
-    lr_team = LogReg(l2=best["with team features"], team=MAIN).fit(train).predict_proba(season)
-    models = {
-        "Bayes net": net,
-        "logistic regression": lr_plain,
-        "Bayes net + offense node by look": team.apply(net, season),
-        "logistic regression + team features": lr_team,
-    }
-    for name, plays in [("P4 2025, BYU games left out (PFF-rule labels)", pick), ("BYU 2025 (staff labels)", val)]:
-        print(f"Scored on {name}:")
-        print(compare({m: score(plays[LABEL], p.loc[plays.index]) for m, p in models.items()}).to_string(), "\n")
-    print(f"({time.monotonic() - start:.0f}s)")

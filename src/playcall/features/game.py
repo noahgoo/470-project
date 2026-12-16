@@ -29,7 +29,7 @@ plays being predicted.
 import numpy as np
 import pandas as pd
 
-from playcall.clean import LABEL, PLAY_TYPES
+from playcall.data.clean import LABEL, PLAY_TYPES
 
 GAME_STRENGTH = 100.0  # picked on the pick set; 25-100 all within 0.0006
 OPENING_PLAYS = 15
@@ -69,56 +69,3 @@ def game_features(plays: pd.DataFrame, league_mix: np.ndarray, strength: float =
     num = pd.DataFrame(np.log(theta / league_mix), index=df.index)
 
     return cat.loc[plays.index], num.loc[plays.index].to_numpy()
-
-
-if __name__ == "__main__":
-    import time
-
-    from playcall.clean import load_plays
-    from playcall.evaluate import compare, score
-    from playcall.logreg import LogReg
-    from playcall.pff import load_pff_plays, with_staff_labels
-    from playcall.pff_download import P4_TEAMS
-    from playcall.team import MAIN
-
-    start = time.monotonic()
-    pff = load_pff_plays(offenses=None)
-    byu = with_staff_labels(pff, load_plays())
-    train = pff[pff["offense"].isin(P4_TEAMS) & (pff["season"] == 2024)]
-    opponents = set(byu.loc[byu["season"] == 2025, "offense"])
-    season = pff[(pff["season"] == 2025) & pff["offense"].isin(P4_TEAMS | opponents)].set_index("play_id", drop=False)
-    pick = season[season["offense"].isin(P4_TEAMS) & ~season["game_id"].isin(byu["game_id"])]
-    val = byu[byu["season"] == 2025].set_index("play_id", drop=False)
-
-    def pick_loss(probs: pd.DataFrame) -> float:
-        return score(pick[LABEL], probs.loc[pick.index])["log_loss"]
-
-    # 1. Prior strength, all 5 categorical game inputs on. (L2 1e-3 was worse than 1e-4 at every strength.)
-    plain = LogReg(team=MAIN).fit(train).predict_proba(season)
-    print(f"LR + team features (no game inputs): pick-set log loss {pick_loss(plain):.4f}")
-    l2, losses = 1e-4, {}
-    for strength in (10.0, 25.0, 50.0, 100.0):
-        model = LogReg(team=MAIN, game=strength, l2=l2, game_inputs=CATEGORICAL)
-        losses[strength, l2] = pick_loss(model.fit(train).predict_proba(season))
-        print(f"  + game inputs, strength {strength:g}: {losses[strength, l2]:.4f}")
-    strength, l2 = min(losses, key=losses.get)
-    print(f"({time.monotonic() - start:.0f}s)\n")
-
-    # 2. Which game inputs matter: drop one at a time.
-    print("Dropping one game input (pick-set log loss; higher = it mattered):")
-    print(f"  {'none dropped':14} {losses[strength, l2]:.4f}")
-    for col in CATEGORICAL:
-        keep = [c for c in CATEGORICAL if c != col]
-        loss = pick_loss(LogReg(team=MAIN, game=strength, l2=l2, game_inputs=keep).fit(train).predict_proba(season))
-        print(f"  {col:14} {loss:.4f}")
-    only_mix = pick_loss(LogReg(team=MAIN, game=strength, l2=l2, game_inputs=[]).fit(train).predict_proba(season))
-    print(f"  {'all 5 categorical (mix only)':14} {only_mix:.4f}")
-    print(f"({time.monotonic() - start:.0f}s)\n")
-
-    # 3. Score on both sets, with GAME_INPUTS (prev2_type dropped).
-    with_game = LogReg(team=MAIN, game=strength, l2=l2, game_inputs=GAME_INPUTS).fit(train).predict_proba(season)
-    models = {"LR + team features": plain, f"LR + team + game so far (strength {strength:g})": with_game}
-    for name, plays in [("P4 2025, BYU games left out (PFF-rule labels)", pick), ("BYU 2025 (staff labels)", val)]:
-        print(f"Scored on {name}:")
-        print(compare({m: score(plays[LABEL], p.loc[plays.index]) for m, p in models.items()}).to_string(), "\n")
-    print(f"({time.monotonic() - start:.0f}s)")

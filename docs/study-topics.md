@@ -62,7 +62,7 @@ What to learn to understand Part 1 fully, in a good order to study it. Each topi
     - *In the project:* the Bayes net vs. `logreg.py`.
     - *Explain:* why logistic regression doesn't need edges for overlapping inputs.
 - **Multinomial logistic regression.** Softmax, cross-entropy loss, its gradient (predicted − actual), L2 regularization, gradient descent and Adam.
-    - *In the project:* `logreg.py` (scikit-learn's `LogisticRegression`; its `C` is 1 / (L2 × number of plays)).
+    - *In the project:* `logreg.py` (scikit-learn's `LogisticRegression`; its `alpha` is L2 × number of plays).
 - **Decision trees.** Split the plays on one input at a time ("is it 3rd down?", "is the backset pistol?") to make groups whose play types are as pure as possible. Each leaf predicts its group's play mix.
     - *Explain:* why one deep tree overfits, and why a tree finds interactions (formation × down) without being told.
 - **Gradient boosting (XGBoost, LightGBM).** Add up many small trees. Each new tree is fit to the gradient of the loss (predicted − actual, the same as in logistic regression), so it fixes what the trees so far get wrong. A learning rate shrinks each tree, and early stopping on held-out data picks how many trees.
