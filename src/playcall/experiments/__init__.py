@@ -25,4 +25,5 @@ Part 2 (defensive calls, from PFF charting):
 - part2_recommend: recommend a call for every 2025 play, with and without Part 1.
 - part2_metrics: each call on success rate, EPA and explosive plays.
 - part2_objectives: recommend by success rate, success + an explosive-play penalty, or expected points.
+- part2_evaluate: calibration, stability, an honest (2025-fit) gain, and BYU's 2025 defense.
 """

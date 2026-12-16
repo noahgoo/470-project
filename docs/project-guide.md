@@ -215,11 +215,18 @@ Steps 1–4 are done. Step 5 is in progress.
                 - **No objective's picks go with lower EPA in the real data** (all within ±0.03 of zero). The EPA objective doesn't beat the others even on EPA. Fewer successes but more big plays roughly cancel out in expected points.
                 - **Part 1 matters more with the explosive penalty:** with × 3, the Bayes net beats down + distance by 0.6 points of success and 0.009 EPA, vs. 0.3 points and 0.004 with success only. Balancing two outcomes depends more on whether a run or a pass is coming.
                 - **The × 3 penalty spreads the calls out:** Cover 0 + blitz 25%, Cover 1 23%, Cover 0 21%, Cover 3 11%, Cover 1 + blitz 10%, red zone 6%. Success-only is 97% man coverage; EPA-only is 55% Cover 1 + blitz.
-        - [ ] **d. Evaluate on 2025** (pick set, then BYU's games):
-            - Does the success model predict well? Log loss and calibration on the calls actually made.
-            - Plays where the defense's call matched the recommendation vs. didn't: success rates within each situation, with standard errors. This is an association, not proof: who calls what isn't random.
-            - The model's expected success of the recommended call vs. the call actually made (model-based, so optimistic).
-            - BYU 2025: how often BYU's charted call matched, and where they differ most.
+        - [x] **d. Evaluate on 2025** (`experiments/part2_evaluate.py`, under a minute). Success-model log loss and calibration are in step b; matched vs. not in step c.
+            - **The explosive-play model is calibrated too:** predicted 2.5% → actual 2.0%, 13.4% → 13.5%, 24.7% → 24.2%.
+            - **The exact call is unstable; the direction is stable.** Refit the outcome models on resampled 2024 games (10 bootstraps) and the recommended call stays the same on only 57% of plays (46–73%), but man vs. zone agrees on 83% and blitz vs. not on 80%. Many calls score nearly the same, so small noise changes the winner.
+            - **The predicted gains are inflated by picking the best estimate** (the optimizer's curse: the call with the best estimate is often the one whose effect is overestimated). Scored by the same models that chose the calls, the Bayes net's picks gain 3.6 objective points per play over the real calls; scored by outcome models fit on 2025 instead (independent estimates), **2.3 ± 0.02**. The noisier bootstrap refits claim even more (4.2).
+                - By recommended call, 2024-model vs. 2025-model gain: Cover 0 + blitz 3.3 → 4.2 and Cover 1 3.9 → 3.1 hold up; **plain Cover 0 (no blitz) 4.1 → 1.0, Cover 3 2.8 → 0.4 and Cover 1 + blitz 3.6 → 0.5 don't.** Plain Cover 0 is rare (2% of real calls), so its effect is poorly estimated, yet it's 21% of the recommendations.
+            - **Part 1 still helps when scored honestly:** the Bayes net's picks beat down + distance by 0.38 ± 0.01 points per play (0.51 when scored by the 2024 models). Knowing the play type for certain would add 1.02, so the Bayes net gets about 37% of what a perfect Part 1 could.
+            - **BYU vs. other defenses** (2024 models, 69 defenses with 300+ plays in 2025): BYU's average gap to the recommendation is 3.43 points per play, closer than 70% of defenses (median 3.58, range 2.67–4.54). BYU's call matched the recommendation on 11.0% of plays (median 10.2%).
+            - **Where BYU differs most** (PFF charting terms; summed predicted gap over BYU's 897 plays):
+                - 1st & 10 has the most (313 plays, 4.1 per play): BYU's most common call is Cover 1 (23%), the recommendation is plain Cover 0 (52%), the call that didn't hold up on 2025. So this gap is probably overstated.
+                - Likely passes (Part 1's P(pass) 70%+, 272 plays, 4.1 per play): BYU's most common call is Cover 4 (15%), the recommendation Cover 1 (54%). Cover 1 holds up on 2025, so this one is more trustworthy.
+                - Biggest swaps: Cover 3 + blitz → Cover 1 (32 plays, 6.6 per play), Cover 4 → Cover 0 (37, 5.1), Cover 3 → Cover 0 (47, 3.9), Cover 4 → Cover 1 (38, 4.1), Cover 2 → Cover 1 (14, 9.0). The swaps to plain Cover 0 carry the caveat above.
+            - Caveats: model-based, the call effects are associations (step b), and the BYU sample is small (observed matched vs. not: −5.2 ± 6.1 points of success).
         - [ ] **e. Write it up** with calls named only by PFF charting (Cover 3, blitz), never BYU's call names.
 - [ ] **7. Final test on 2026,** run once at the end
 - [ ] **8. Write up and present,** with opponent and call names anonymized
