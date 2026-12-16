@@ -36,7 +36,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from playcall.data.clean import LABEL, compute_success, standardize
+from playcall.data.clean import LABEL, compute_explosive, compute_success, standardize
 from playcall.data.pff_download import OUT_DIR, P4_TEAMS, SEASONS
 
 OUTSIDE_CONCEPTS = {"OUTSIDE ZONE", "PULL LEAD"}
@@ -195,6 +195,7 @@ def load_pff_plays(seasons=SEASONS, offenses=P4_TEAMS) -> pd.DataFrame:
     df[["jet_motion", "te_alignment"]] = df[["jet_motion", "te_alignment"]].replace("", "none")
     df = standardize(df)
     df["success"] = compute_success(df)
+    df["explosive"] = compute_explosive(df)
     df[["coverage_charted", "def_package", "def_personnel"]] = (
         df[["coverage_charted", "def_package", "def_personnel"]].fillna("").astype(str)
     )

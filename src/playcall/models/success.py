@@ -19,6 +19,12 @@ successes with what the situation and play type predict takes that out.
 
 use_type=False / use_call=False collapse that level to one value, for the
 simpler models compared in experiments/part2_success.py.
+
+Other outcomes (experiments/part2_objectives.py): `outcome` names the column
+to model, e.g. "explosive" (yes / no) or "epa" (expected points added). For an
+outcome that can be negative, like EPA, use adjust="difference": level 2
+becomes an additive shift, (sum of (outcome - p1[t, s])) / (plays + K_RATIO),
+and level 3 is pulled toward p1[t, s] + that shift.
 """
 
 import itertools
@@ -48,10 +54,15 @@ class SuccessModel:
         k_type: float = 50.0,
         k_ratio: float = 50.0,
         k_call: float = 100.0,
+        outcome: str = "success",
+        adjust: str = "ratio",
     ):
         self.situation = situation
         self.use_type, self.use_call = use_type, use_call
         self.k_situation, self.k_type, self.k_ratio, self.k_call = k_situation, k_type, k_ratio, k_call
+        if adjust not in ("ratio", "difference"):
+            raise ValueError(f"adjust must be 'ratio' or 'difference', got {adjust!r}")
+        self.outcome, self.adjust = outcome, adjust
         self.types = PLAY_TYPES if use_type else ["any"]
         self.calls = CALLS if use_call else ["any"]
         grid = list(itertools.product(*(FIXED_VALUES[c] for c in situation)))
@@ -75,8 +86,8 @@ class SuccessModel:
     # ---- fitting --------------------------------------------------------
 
     def fit(self, train: pd.DataFrame) -> "SuccessModel":
-        train = train[train["call"].notna()]
-        y = train["success"].astype(float).to_numpy()
+        train = train[train["call"].notna() & train[self.outcome].notna()]
+        y = train[self.outcome].astype(float).to_numpy()
         s, t, c = self.situation_index(train), self._type_index(train[LABEL]), self._call_index(train["call"])
         S, T, C = len(self.situations), len(self.types), len(self.calls)
 
@@ -94,22 +105,28 @@ class SuccessModel:
 
         expected = np.zeros((C, T))
         np.add.at(expected, (c, t), self.p1[t, s])
-        _, observed = counts(c, t, shape=(C, T))
-        self.ratio = (observed + self.k_ratio) / (expected + self.k_ratio)
-        self.plays_ct, _ = counts(c, t, shape=(C, T))
+        self.plays_ct, observed = counts(c, t, shape=(C, T))
+        if self.adjust == "ratio":
+            self.ratio = (observed + self.k_ratio) / (expected + self.k_ratio)
+            prior = np.clip(self.p1[None] * self.ratio[:, :, None], EPS, 1 - EPS)
+        else:
+            self.shift = (observed - expected) / (self.plays_ct + self.k_ratio)
+            prior = self.p1[None] + self.shift[:, :, None]
 
-        prior = np.clip(self.p1[None] * self.ratio[:, :, None], EPS, 1 - EPS)
         n3, k3 = counts(c, t, s, shape=(C, T, S))
-        self.p = np.clip((k3 + self.k_call * prior) / (n3 + self.k_call), EPS, 1 - EPS)  # [call, type, situation]
+        self.plays_cs = n3.sum(axis=1)  # [call, situation]: how often each call was used in each situation
+        self.p = (k3 + self.k_call * prior) / (n3 + self.k_call)  # [call, type, situation]
+        if self.adjust == "ratio":
+            self.p = np.clip(self.p, EPS, 1 - EPS)
         return self
 
     # ---- predicting -----------------------------------------------------
 
     def predict(self, plays: pd.DataFrame) -> np.ndarray:
-        """P(success) for each play's own call and play type."""
+        """The predicted outcome (P(success) by default) for each play's own call and play type."""
         s, t, c = self.situation_index(plays), self._type_index(plays[LABEL]), self._call_index(plays["call"])
         return self.p[c, t, s]
 
     def table(self, plays: pd.DataFrame) -> np.ndarray:
-        """P(success) for every call and play type: plays x calls x play types (step c uses this)."""
+        """The predicted outcome for every call and play type: plays x calls x play types."""
         return self.p[:, :, self.situation_index(plays)].transpose(2, 0, 1)

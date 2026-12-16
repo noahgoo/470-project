@@ -151,7 +151,7 @@ Steps 1–4 are done. Step 5 is in progress.
 
         - Paired standard errors on "vs main" are 0.001–0.004. Logistic regression and the trees get the same information as the main Bayes net (9 distance buckets, quarter); only they also get the game-so-far inputs.
         - **The project's three:** baseline 1.491 → DBN + offense node 1.240 → Bayes net + offense node 1.230. The hand-built Bayes net is the best of the three. Logistic regression with team features ties it (1.222 vs. 1.230); gradient-boosted trees beat it by 0.037.
-- [ ] **6. Build Part 2:** suggest a defensive call, scored by the offense's success rate (lower is better for the defense)
+- [ ] **6. Build Part 2:** suggest a defensive call, scored by the offense's success rate with a penalty for explosive plays (lower is better for the defense)
     - **What a call is** (Option A, decided 2026-12-16): PFF's charting of the defense, the same in every P4 game. A call = **coverage family × pressure**:
         - Coverage, from `pass_coverage_basic`: Cover 0, Cover 1, Cover 2, Cover 2 man, Cover 3 (with seam / cloud variants), Cover 4, Cover 6, red zone / goal line, other (bracket, prevent, ...)
         - Pressure, from `blitz_dog`: blitz (or run blitz) or not
@@ -178,9 +178,43 @@ Steps 1–4 are done. Step 5 is in progress.
                 - **Cover 2** is the worst against almost everything: +10% vs. dropback, +11% vs. inside run. Only screens do worse against it.
                 - Cover 3 / 4 / 6 are about average: a few % worse vs. passes, about even vs. runs. Red zone coverage and "other" (bracket, prevent) are −9% vs. dropback.
             - **Caveat:** these are associations. Defenses with better cornerbacks may play more Cover 1, and weaker offenses may draw more blitzes. The model adjusts for situation and play type, not for team quality.
-        - [ ] **c. Recommend:** for each play, expected success of each call = Σ over play types of P(type | pre-snap, Part 1 main model) × P(success | call, type, situation). Recommend the lowest, among calls with enough data in that situation.
-            - Without Part 1 (the league's play mix in that situation instead of P(type | look)): shows what Part 1 adds.
-            - With the trees instead of the Bayes net: how often does the recommendation change?
+        - [x] **c. Recommend** (`models/recommend.py`, `CallRecommender`). Run `uv run python -m playcall.experiments.part2_recommend` (under a minute).
+            - For each call, the expected objective = Σ over play types of P(type | pre-snap) × (P(success | call, type, situation) + 3 × P(explosive | call, type, situation)). Recommend the lowest among allowed calls: used 30+ times in that situation in 2024 (so no red zone coverage at midfield), and not "other" (bracket, prevent).
+            - **Main objective: success + 3 × explosive** (`recommend.main_objective()`, decided 2026-12-16; see "Other objectives" below for why). Explosive = a pass of 16+ or another play of 12+ yards.
+            - Scored by the models' predicted success and explosive rates for the recommended call against the play type the offense actually ran, next to the defense's real call. P4 2025, BYU games left out, 55,905 plays (points; negative = better for the defense):
+
+                | How the call is chosen | Success | Explosive | Objective (success + 3 × explosive) | Observed when matched: success / explosive |
+                |---|---|---|---|---|
+                | The defense's real calls (predicted 47.6% / 12.4%) | — | — | — | — |
+                | One common call everywhere (Cover 1) | −2.5 | +0.4 | −1.4 | −2.9 ± 0.7 / +0.5 ± 0.5 |
+                | Down + distance (no Part 1) | −2.3 | −0.2 | −3.0 | −2.9 ± 0.7 / −0.5 ± 0.5 |
+                | **Bayes net (Part 1 main)** | **−3.0** | **−0.2** | **−3.6** | −2.4 ± 0.7 / +0.2 ± 0.5 |
+                | Trees (best Part 1 reference) | −3.0 | −0.2 | −3.6 | −2.9 ± 0.7 / +0.2 ± 0.4 |
+                | Actual play type known (upper bound) | −3.8 | −0.6 | −5.7 | −3.9 ± 0.7 / −0.6 ± 0.4 |
+
+            - **Each level of information helps.** Choosing by situation beats one call by 1.7 objective points; Part 1's Bayes net adds 0.5 more (success −2.3 → −3.0). Knowing the play type perfectly would add 2.1 beyond that, so the Bayes net gets about 20% of what a perfect Part 1 could add over down + distance.
+            - The trees match the Bayes net (−3.6) and pick the same call 81% of the time.
+            - **The observed data agree on success, as an association:** when the real call matched the Bayes net's pick, the offense's success rate was 2.4 ± 0.7 points lower than in the same situations when it didn't, with no more explosive plays (+0.2 ± 0.5). BYU 2025 (897 plays) is too small to tell (−5.2 ± 6.1 success).
+            - Recommended mix (Bayes net): Cover 0 + blitz 25%, Cover 1 23%, Cover 0 21%, Cover 3 11%, Cover 1 + blitz 10%, red zone 6%, Cover 4 3%. The real mix leans on Cover 3 (20%), Cover 4 (16%) and Cover 3 + blitz (13%).
+            - With success rate alone as the objective, the picks are 97% man coverage (Cover 0 + blitz, Cover 1, Cover 1 + blitz): success −4.0 with the Bayes net, but in the real data those calls go with 1.2 ± 0.5 points more explosive plays.
+            - **Not explained by team quality:** adjusting the call effects for each defense's overall success allowed barely changes them (Cover 1 vs. dropback −11% → −9%), and how much man coverage a defense plays isn't related to how good it is (correlation −0.01 across 70 defenses).
+            - **But the metric matters** (`part2_metrics.py`). On EPA and explosive plays, blitzes look worse than on success rate: Cover 0 + blitz vs. passes is −2.4 points of success but even on EPA, with +1.3 points more explosive passes; Cover 1 + blitz gives up +1.9 points more explosive plays against runs and passes. **Cover 1 without a blitz is good on all three against passes** (−4.3 success, −0.055 EPA, no more explosives). Cover 2 is bad on all three.
+            - Limits: always calling the "best" call would be predictable, and offenses would adjust; the model has no game theory. And it's a model's prediction, not an observed result.
+            - **Other objectives** (`part2_objectives.py`, under a minute). Same model shape for two more outcomes: explosive plays (pass 16+, other 12+ yards; `explosive` column) and EPA (`SuccessModel(outcome="epa", adjust="difference")`, an additive call shift since EPA can be negative). The recommender minimizes a weighted sum: success + λ × explosive, or EPA alone.
+                - Does the call help predict each outcome on 2025? Success: yes (log loss 0.6622 → 0.6606). Explosive: yes (0.3652 → 0.3647). EPA: barely, and only with 10x stronger shrinkage (squared error −0.0007 ± 0.0004); with the success model's shrinkage it made EPA predictions worse. EPA is too noisy per play to learn call effects well.
+                - Model-predicted change vs. the real calls, Bayes net's P(play type), P4 2025 (success and explosive in points, EPA per play):
+
+                    | Objective | Success | Explosive | EPA | Observed when matched: success / explosive / EPA |
+                    |---|---|---|---|---|
+                    | Success rate | −4.0 | +0.4 | −0.030 | −4.4 ± 0.8 / **+1.2 ± 0.5** / −0.03 ± 0.03 |
+                    | Success + explosive × 1 | −3.9 | +0.3 | −0.028 | −4.4 ± 0.7 / +0.9 ± 0.5 / −0.01 ± 0.03 |
+                    | **Success + explosive × 3** | −3.0 | **−0.2** | −0.021 | −2.4 ± 0.7 / +0.2 ± 0.4 / +0.02 ± 0.02 |
+                    | Expected points | −3.4 | +0.4 | −0.038 | −3.2 ± 0.7 / **+1.7 ± 0.5** / +0.01 ± 0.02 |
+
+                - **Lowering success costs explosive plays.** Success-only picks (mostly man and blitz) go with 1.2 points more explosive plays in the real data. Only the × 3 penalty brings explosives down, and it gives up 1 point of success to do it.
+                - **No objective's picks go with lower EPA in the real data** (all within ±0.03 of zero). The EPA objective doesn't beat the others even on EPA. Fewer successes but more big plays roughly cancel out in expected points.
+                - **Part 1 matters more with the explosive penalty:** with × 3, the Bayes net beats down + distance by 0.6 points of success and 0.009 EPA, vs. 0.3 points and 0.004 with success only. Balancing two outcomes depends more on whether a run or a pass is coming.
+                - **The × 3 penalty spreads the calls out:** Cover 0 + blitz 25%, Cover 1 23%, Cover 0 21%, Cover 3 11%, Cover 1 + blitz 10%, red zone 6%. Success-only is 97% man coverage; EPA-only is 55% Cover 1 + blitz.
         - [ ] **d. Evaluate on 2025** (pick set, then BYU's games):
             - Does the success model predict well? Log loss and calibration on the calls actually made.
             - Plays where the defense's call matched the recommendation vs. didn't: success rates within each situation, with standard errors. This is an association, not proof: who calls what isn't random.
@@ -226,6 +260,7 @@ Steps 1–4 are done. Step 5 is in progress.
 - **Logistic regression is a reference, not the main model** (2026-12-11). It's only slightly better, and the project is about Bayes nets and DBNs. It's reported to show how close the net gets.
 - **Code layout** (2026-12-16): `src/playcall/` is split into `data/` (loading, cleaning, `splits.py`), `features/`, `models/` (fit/predict only) and `experiments/` (one script per question, run with `python -m playcall.experiments.<name>`). Model files no longer hold experiment code.
 - **Libraries for the reference models, by hand for the compared ones** (2026-12-16). Logistic regression uses scikit-learn and gradient-boosted trees use LightGBM. The baseline, Bayes net, DBN and offense node stay hand-built: they're what the project compares, and scikit-learn has no general Bayes net or DBN.
+- **Part 2's main objective is success + 3 × explosive plays** (2026-12-16). Success rate alone recommends almost only man coverage and blitzes, which go with more explosive plays; expected points is too noisy per play to learn call effects from. With the × 3 penalty, the picks improve both success and explosive rates, the call mix is realistic, and Part 1 adds the most. Success-only and expected-points results are reported next to it.
 - **Part 2 calls come from PFF's charting** (Option A, 2026-12-16): coverage family × blitz, with the defensive package as part of the situation. PFF charts every P4 game the same way (about 170k plays), while BYU's own call tags cover about 2,500 plays and changed names in 2026.
 - **Main Part 1 model so far: Bayes net (`MAIN_STRUCTURE`) + offense node by look** (2026-12-11; distance buckets and quarter added 2026-12-16). That's `team.MAIN`: backset > formation, nested, s2 = 50. The DBN is kept as the compared model the project plan calls for.
 - **Starting belief = the offense node** (2026-12-11). Settings: the league mix worth 200 plays, last season at 0.1. It's the best and simplest. The DBN's mode carry-over stays in the code as a compared alternative.

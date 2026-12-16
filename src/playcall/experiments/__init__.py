@@ -22,4 +22,7 @@ reported (see data/splits.py):
 Part 2 (defensive calls, from PFF charting):
 - part2_calls: how often each call is used and the offense's success against it, by play type.
 - part2_success: the success model, P(success | call, play type, situation).
+- part2_recommend: recommend a call for every 2025 play, with and without Part 1.
+- part2_metrics: each call on success rate, EPA and explosive plays.
+- part2_objectives: recommend by success rate, success + an explosive-play penalty, or expected points.
 """

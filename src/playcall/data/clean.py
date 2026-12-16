@@ -180,6 +180,15 @@ def compute_success(df: pd.DataFrame) -> pd.Series:
     return (df["gain"] >= need) & (df["turnover"] != 1)
 
 
+PASS_TYPES = ["dropback", "play_action", "rpo", "screen"]  # RPOs here are thrown (see pff.py)
+
+
+def compute_explosive(df: pd.DataFrame) -> pd.Series:
+    """Explosive play: a pass of 16+ yards, or any other play of 12+. Used in Part 2."""
+    need = df[LABEL].isin(PASS_TYPES).map({True: 16, False: 12})
+    return (df["gain"] >= need).fillna(False).astype(bool)
+
+
 def standardize(df: pd.DataFrame) -> pd.DataFrame:
     """Types and fixes shared by Hub Pro and PFF API plays (see pff.py).
 
