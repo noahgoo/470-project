@@ -34,8 +34,10 @@ from playcall.features.buckets import (
     DISTANCE_BUCKETS,
     DISTANCE_SCHEMES,
     FIELD_ZONES,
+    GAME_TIMES,
     OTHER,
     PFF_ONLY_INPUTS,
+    QUARTERS,
     SCORE_STATES,
     RareGrouper,
     bucket,
@@ -57,6 +59,8 @@ FIXED_VALUES = {
     "field_zone": FIELD_ZONES,
     "score_state": SCORE_STATES,
     "clock_state": CLOCK_STATES,
+    "quarter": QUARTERS,
+    "game_time": GAME_TIMES,
     "tempo": ["normal", "up_tempo"],
     "hash": ["L", "C", "R", OTHER],
     "prev_run_pass": ["P", "R", "none"],
@@ -193,9 +197,9 @@ STRUCTURES = {
         },
         alpha=1.0,
     ),
-    # The main net: the one above with yards to go in 9 buckets instead of 3,
-    # and smoothing 2 (experiments/distance_buckets.py).
-    "main: more inputs, 9 distance buckets": dict(
+    # The one above with yards to go in 9 buckets instead of 3, and smoothing 2
+    # (experiments/distance_buckets.py).
+    "more inputs, 9 distance buckets": dict(
         type_parents=["down", "distance_9", "field_zone"],
         children=["backset", "off_formation", "jet_motion", "clock_state", "score_state", "tempo"],
         extra_parents={
@@ -208,8 +212,24 @@ STRUCTURES = {
         },
         alpha=2.0,
     ),
+    # The main net: + quarter, as a child of play type and score state
+    # (experiments/game_time.py).
+    "main: more inputs, 9 distance buckets, quarter": dict(
+        type_parents=["down", "distance_9", "field_zone"],
+        children=["backset", "off_formation", "jet_motion", "clock_state", "score_state", "tempo", "quarter"],
+        extra_parents={
+            "backset": ["jet_motion", "down"],
+            "off_formation": ["backset"],
+            "jet_motion": ["te_alignment"],
+            "clock_state": ["te_alignment"],
+            "score_state": ["prev_run_pass"],
+            "tempo": ["score_state"],
+            "quarter": ["score_state"],
+        },
+        alpha=2.0,
+    ),
 }
-MAIN_STRUCTURE = STRUCTURES["main: more inputs, 9 distance buckets"]
+MAIN_STRUCTURE = STRUCTURES["main: more inputs, 9 distance buckets, quarter"]
 
 
 def needs_pff(structure: dict) -> bool:

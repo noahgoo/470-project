@@ -13,6 +13,8 @@ DISTANCE_BUCKETS = ["short", "medium", "long"]
 FIELD_ZONES = ["backed_up", "own_territory", "opp_territory", "red_zone"]
 SCORE_STATES = ["trailing_big", "close", "leading_big"]
 CLOCK_STATES = ["normal", "two_minute", "four_minute"]
+QUARTERS = ["1", "2", "3", "4", "OT"]
+GAME_TIMES = ["Q1", "Q2", "Q2 last 2:00", "Q3", "Q4", "Q4 last 5:00", "OT"]
 
 
 def distance_bucket(distance: pd.Series) -> pd.Series:
@@ -56,6 +58,19 @@ def clock_state(two_minute: pd.Series) -> pd.Series:
     return two_minute.map({0: "normal", 2: "two_minute", 4: "four_minute"}).fillna("normal")
 
 
+def quarter(q: pd.Series) -> pd.Series:
+    """1-4, or OT for any overtime period."""
+    return q.astype("Int64").clip(upper=5).map({1: "1", 2: "2", 3: "3", 4: "4", 5: "OT"}).fillna("1")
+
+
+def game_time(q: pd.Series, clock_seconds: pd.Series) -> pd.Series:
+    """Quarter, with the end of each half split out: the last 2:00 of the 2nd
+    quarter and the last 5:00 of the 4th. clock_seconds = time left in the quarter."""
+    out = quarter(q).map({"1": "Q1", "2": "Q2", "3": "Q3", "4": "Q4", "OT": "OT"})
+    out = out.mask((out == "Q2") & (clock_seconds <= 120), "Q2 last 2:00")
+    return out.mask((out == "Q4") & (clock_seconds <= 300), "Q4 last 5:00")
+
+
 # Pre-snap inputs that only the PFF API loader has (pff.PFF_ONLY_FEATURES).
 # Already categories; bucket() passes them through when present.
 PFF_ONLY_INPUTS = ["jet_motion", "te_alignment", "ol_stance"]
@@ -71,6 +86,8 @@ def bucket(plays: pd.DataFrame) -> pd.DataFrame:
             "field_zone": field_zone(plays["yards_to_goal"]),
             "score_state": score_state(plays["score_diff"]),
             "clock_state": clock_state(plays["two_minute"]),
+            "quarter": quarter(plays["quarter"]),
+            "game_time": game_time(plays["quarter"], plays["clock_seconds"]),
             "tempo": plays["tempo"].map({1: "up_tempo"}).fillna("normal"),
             "hash": plays["hash"].replace("", OTHER),
             "prev_run_pass": plays["prev_run_pass"],

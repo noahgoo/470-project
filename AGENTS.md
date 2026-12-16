@@ -25,7 +25,7 @@ Start with [docs/project-guide.md](docs/project-guide.md) for the plan and statu
     - `pff.py`: `load_pff_plays()` returns the same clean table as `load_plays()` for every P4 offense, with `play_type` built from PFF's post-snap charting (`play_type()`). Those charting fields are for the label only and are dropped on load. `with_staff_labels(pff_plays, hub_plays)`: BYU games with API inputs and staff labels. Use API inputs everywhere: the 2024 Hub Pro exports name backsets differently.
     - `splits.py`: `load_splits()` gives `train` (P4 2024), `season` (2025 history for team and game features), `pick` (choices are made here) and `val` (BYU 2025, staff labels), plus `pick_loss()` and `report()`.
 - `features/`: model inputs
-    - `buckets.py`: every pre-snap input as a category, and `RareGrouper`. Yards to go comes as `distance_bucket` (3 buckets) and finer `DISTANCE_SCHEMES` (`distance_9` is the main net's).
+    - `buckets.py`: every pre-snap input as a category, and `RareGrouper`. Yards to go comes as `distance_bucket` (3 buckets) and finer `DISTANCE_SCHEMES` (`distance_9` is the main net's). Also `quarter` and `game_time`.
     - `game.py`: game-so-far inputs (the offense's earlier plays this game). `predict_proba` needs every earlier play of each game.
 - `models/`: each has `fit(train)` and `predict_proba(plays)` (plays × 7 play types). No experiment code here.
     - Hand-built, compared in the project: `baseline.py`, `cpt.py`, `bayes_net.py` (`STRUCTURES`, `MAIN_STRUCTURE` = the main net, `needs_pff`), `structure.py` (greedy structure search), `dbn.py`, `team.py`
