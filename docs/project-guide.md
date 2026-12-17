@@ -260,6 +260,13 @@ Steps 1–4 are done. Step 5 is in progress.
             - **Decided (2026-12-16): cap at 25%**, just above real defenses' most used call.
         - [ ] **e. Write it up** with calls named only by PFF charting (Cover 3, blitz), never BYU's call names.
 - [ ] **7. Final test on 2026,** run once at the end
+    - [x] **Part 1, run 2026-12-16** (`experiments/final_test.py`): the two main models exactly as chosen, trained on P4 2024. P4 2026 with BYU's games left out (53,670 plays, 470 games) / BYU 2026 (779 plays, staff labels):
+        - League play mix 1.602 / 33.2% · BYU 1.575 / 30.7%
+        - Down + distance 1.505 / 43.9% · BYU 1.472 / 45.8%
+        - Bayes net + offense node 1.265 / 53.9% · BYU 1.217 / 55.8%
+        - Gradient-boosted trees (+ raw numbers) 1.217 / 55.1% · BYU 1.175 / 58.2%
+        - Trees beat the net by 0.047 ± 0.002 (P4, paired) and 0.042 ± 0.017 (BYU), about the 2025 gap. Every model is a little worse than on 2025 (main models about +0.03, baselines about +0.01): 2026 is two seasons past the training data. Don't rerun or tune on 2026.
+    - [ ] Part 2
 - [ ] **8. Write up and present,** with opponent and call names anonymized
 
 ## Key findings so far
