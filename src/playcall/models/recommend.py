@@ -12,6 +12,11 @@ success, among the allowed calls:
   actually play there; see allowed() for situations where no call is), and
 - not in EXCLUDED ("Other" isn't a call family; plain Cover 0 didn't hold up).
 
+Cap (max_share): no call may be recommended on more than that share of the
+plays recommended together. A call over the cap keeps the plays where its edge
+over the next best call is biggest; the rest go to their next best call. Only
+pre-snap information is used.
+
 Other objectives: pass several (model, weight) terms and the recommender
 minimizes the weighted sum of their expected values, e.g.
 [(success, 1), (explosive, 3)], the main objective (main_objective()), or
@@ -34,6 +39,10 @@ EXCLUDED = ["Other", "Other + blitz", "Cover 0"]
 # The main objective: P(success) + 3 x P(explosive play) (picked in experiments/part2_objectives.py).
 # Success rate alone recommends almost only man coverage and goes with more explosive plays.
 EXPLOSIVE_WEIGHT = 3.0
+# No call may be recommended on more than this share of the plays recommended
+# together (e.g. a season). Without a cap, Cover 0 + blitz was 50% of the picks;
+# real defenses' most used call (Cover 3) is about 20% (experiments/part2_cap.py).
+MAX_SHARE = 0.25
 
 
 def main_objective(train: pd.DataFrame, **settings) -> list[tuple[SuccessModel, float]]:
@@ -51,12 +60,14 @@ class CallRecommender:
         success: SuccessModel | list[tuple[SuccessModel, float]],
         min_plays: int = MIN_PLAYS,
         excluded: list[str] = EXCLUDED,
+        max_share: float | None = None,
     ):
         # One fitted model, or (fitted model, weight) terms to add up.
         self.terms = [(success, 1.0)] if isinstance(success, SuccessModel) else success
         self.success = self.terms[0][0]  # for the allowed calls (all terms are fitted on the same plays)
         self.min_plays = min_plays
         self.excluded = excluded
+        self.max_share = max_share  # None = no cap; the main setting is MAX_SHARE
 
     def allowed(self, plays: pd.DataFrame) -> np.ndarray:
         """plays x calls: which calls may be recommended on each play.
@@ -79,6 +90,41 @@ class CallRecommender:
         return sum(w * np.einsum("nt,nct->nc", p, model.table(plays)) for model, w in self.terms)
 
     def recommend(self, plays: pd.DataFrame, type_probs: pd.DataFrame) -> pd.Series:
-        """The recommended call for each play."""
+        """The recommended call for each play (with the cap applied across `plays`)."""
         expected = np.where(self.allowed(plays), self.expected(plays, type_probs), np.inf)
-        return pd.Series(np.array(CALLS)[expected.argmin(axis=1)], index=plays.index)
+        choice = expected.argmin(axis=1) if self.max_share is None else self._capped(expected)
+        return pd.Series(np.array(CALLS)[choice], index=plays.index)
+
+    def _capped(self, expected: np.ndarray) -> np.ndarray:
+        """Best call per play, with no call on more than max_share of the plays.
+
+        While some call is over the cap, it keeps the plays where it beats the next
+        best open call by the most (where it matters most), and its other plays move
+        to that next best call. A call that has been cut back is full: it takes no
+        new plays. Each pass fills at least one call, so it ends within 18 passes.
+        A play with no open alternative stays put.
+        """
+        n = len(expected)
+        limit = int(np.floor(self.max_share * n))
+        choice = expected.argmin(axis=1)
+        full = np.zeros(expected.shape[1], dtype=bool)
+        while True:
+            counts = np.bincount(choice, minlength=len(full))
+            over = np.flatnonzero((counts > limit) & ~full)
+            if len(over) == 0:
+                return choice
+            c = over[np.argmax(counts[over])]
+            rows = np.flatnonzero(choice == c)
+            others = expected[rows].copy()
+            others[:, full] = np.inf
+            others[:, c] = np.inf
+            alt = others.argmin(axis=1)
+            regret = others[np.arange(len(rows)), alt] - expected[rows, c]  # cost of moving each play
+            movable = np.isfinite(regret)
+            keep = np.zeros(len(rows), dtype=bool)
+            keep[~movable] = True  # nowhere else to go
+            room = max(limit - (~movable).sum(), 0)
+            order = np.argsort(-np.where(movable, regret, -np.inf), kind="stable")
+            keep[order[:room]] = True
+            choice[rows[~keep]] = alt[~keep]
+            full[c] = True

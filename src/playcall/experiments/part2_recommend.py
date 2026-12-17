@@ -1,8 +1,10 @@
 """Part 2, step c: recommend a call for every 2025 play (models/recommend.py),
-with the main objective: P(success) + 3 x P(explosive play).
+with the main objective: P(success) + 3 x P(explosive play). The outcome models
+are learned from 2022-2024 (splits.part2_train); Part 1 trains on 2024. No call
+is recommended on more than MAX_SHARE (25%) of the plays (see part2_cap).
 
 Five ways to choose the call:
-- one call everywhere: the common call with the best objective over 2024
+- one call everywhere: the common call with the best objective over 2022-2024
 - down + distance: P(play type) from the Part 1 baseline (no Part 1 model)
 - Bayes net: P(play type) from the Part 1 main model (+ offense node by look)
 - trees: P(play type) from gradient-boosted trees (the best Part 1 reference)
@@ -32,7 +34,7 @@ from playcall.features.game import GAME_STRENGTH
 from playcall.models.baseline import DownDistanceBaseline
 from playcall.models.bayes_net import MAIN_STRUCTURE, BayesNet
 from playcall.models.gbt import GBT, RAW_NUMERIC
-from playcall.models.recommend import CallRecommender, main_objective
+from playcall.models.recommend import MAX_SHARE, CallRecommender, main_objective
 from playcall.models.team import MAIN as TEAM_MAIN
 from playcall.models.team import TeamTendency
 
@@ -56,8 +58,9 @@ if __name__ == "__main__":
     start = time.monotonic()
     splits = load_splits()
     train, season = splits.train, splits.season
-    terms = main_objective(splits.pff[(splits.pff["season"] == 2024) & splits.pff["call"].notna()])
-    recommender = CallRecommender(terms)
+    tr = splits.part2_train  # 2022-2024
+    terms = main_objective(tr)
+    recommender = CallRecommender(terms, max_share=MAX_SHARE)
     (success, _), (explosive, weight) = terms
 
     # P(play type) for every 2025 play, from each Part 1 source.
@@ -70,10 +73,9 @@ if __name__ == "__main__":
     }
     print(f"Part 1 models fitted ({time.monotonic() - start:.0f}s)\n")
 
-    # One call everywhere: the best objective over 2024's plays (their real play types and situations),
+    # One call everywhere: the best objective over the training plays (their real play types and situations),
     # among common calls (allowed on 90%+ of plays under the recommender's rule: Cover 1, Cover 1 + blitz, Cover 3,
     # Cover 4; Cover 0 without a blitz is too rare).
-    tr = splits.pff[(splits.pff["season"] == 2024) & splits.pff["call"].notna()]
     t_tr, s_tr = tr[LABEL].map(PLAY_TYPES.index).to_numpy(), success.situation_index(tr)
     common = recommender.allowed(tr).mean(axis=0) >= 0.9
     usable = [c for c, ok in zip(CALLS, common) if ok]

@@ -7,9 +7,9 @@ against the play type the offense actually ran (points; positive = the
 recommendation is predicted to do better).
 
 1. Calibration of the explosive-play model (the success model's is in part2_success).
-2. Stability: refit the outcome models on resampled 2024 games (bootstrap) and
+2. Stability: refit the outcome models on resampled training games (bootstrap) and
    see how often the recommendation stays the same: the exact call, man vs.
-   zone, and blitz or not. Then an honest gain: score the 2024 recommendations
+   zone, and blitz or not. Then an honest gain: score the recommendations
    with outcome models fit on 2025 instead (picking the best estimate favors
    calls whose effect is overestimated, so scoring with the same models flatters).
 3. Every defense's gap on 2025, and where BYU ranks. Other teams aren't named.
@@ -33,7 +33,7 @@ from playcall.evaluate import RUN_PASS
 from playcall.features.buckets import bucket
 from playcall.models.baseline import DownDistanceBaseline
 from playcall.models.bayes_net import MAIN_STRUCTURE, BayesNet
-from playcall.models.recommend import CallRecommender, main_objective
+from playcall.models.recommend import MAX_SHARE, CallRecommender, main_objective
 from playcall.models.team import MAIN as TEAM_MAIN
 from playcall.models.team import TeamTendency
 
@@ -77,9 +77,9 @@ if __name__ == "__main__":
     start = time.monotonic()
     splits = load_splits()
     train, season = splits.train, splits.season
-    tr = splits.pff[(splits.pff["season"] == 2024) & splits.pff["call"].notna()]
+    tr = splits.part2_train  # 2022-2024
     terms = main_objective(tr)
-    recommender = CallRecommender(terms)
+    recommender = CallRecommender(terms, max_share=MAX_SHARE)
     (success, _), (explosive, _) = terms
 
     net = BayesNet(**MAIN_STRUCTURE).fit(train).predict_proba(season)
@@ -105,21 +105,20 @@ if __name__ == "__main__":
     for _ in range(N_BOOTSTRAP):
         boot = pd.concat([by_game[g] for g in rng.choice(games, len(games), replace=True)], ignore_index=True)
         boot_terms = main_objective(boot)
-        rec = CallRecommender(boot_terms).recommend(pick, probs)
+        rec = CallRecommender(boot_terms, max_share=MAX_SHARE).recommend(pick, probs)
         agree.append((rec == rec_pick).mean())
         agree_man.append((man_or_zone(rec) == man_or_zone(rec_pick)).mean())
         agree_blitz.append((rec.str.endswith("blitz") == rec_pick.str.endswith("blitz")).mean())
         gains.append(gap(boot_terms, pick, rec).mean())
-    print(f"2. Stability over {N_BOOTSTRAP} bootstrap refits of the outcome models (2024 games resampled),")
+    print(f"2. Stability over {N_BOOTSTRAP} bootstrap refits of the outcome models (2022-2024 games resampled),")
     print("   share of pick-set plays where the refit's recommendation agrees with the main fit's:")
     for name, a in [("exact call", agree), ("man vs. zone", agree_man), ("blitz or not", agree_blitz)]:
         print(f"   {name:13} {np.mean(a):.1%} (range {min(a):.1%} to {max(a):.1%})")
     print(f"   predicted gap vs. the real calls, scored with the same refit: {np.mean(gains):.2f} points "
           f"(range {min(gains):.2f} to {max(gains):.2f}); main fit {gap(terms, pick, rec_pick).mean():.2f}")
-    # Honest gain: score the 2024-fit recommendations with outcome models fit on 2025 (all 2025 plays except BYU's
+    # Honest gain: score the recommendations with outcome models fit on 2025 (all 2025 plays except BYU's
     # games), whose call effects were estimated independently of the ones used to choose.
-    eval_terms = main_objective(splits.pff[(splits.pff["season"] == 2025) & splits.pff["call"].notna()
-                                           & ~splits.pff["game_id"].isin(splits.byu["game_id"])])
+    eval_terms = main_objective(splits.part2_check)
     honest = gap(eval_terms, pick, rec_pick)
     print(f"   scored with outcome models fit on 2025 instead: {honest.mean():.2f} ± "
           f"{honest.std() / np.sqrt(len(honest)):.2f} points per play")
@@ -133,10 +132,11 @@ if __name__ == "__main__":
         g = gap(eval_terms, pick, rec)
         d = g - base
         print(f"     {name:17} {g.mean():.2f}   {d.mean():+.2f} ± {d.std() / np.sqrt(len(d)):.2f}   "
-              f"(scored with the 2024 models: {gap(terms, pick, rec).mean():.2f})")
+              f"(scored with the training models: {gap(terms, pick, rec).mean():.2f})")
     print("   by recommended call (2025-fit gap per play, share of plays):")
     by_rec = pd.DataFrame({"call": rec_pick, "gap24": gap(terms, pick, rec_pick), "gap25": honest}).groupby("call")
-    table = by_rec.agg(share=("gap24", "size"), gap_2024_models=("gap24", "mean"), gap_2025_models=("gap25", "mean"))
+    table = by_rec.agg(share=("gap24", "size"), gap_training_models=("gap24", "mean"),
+                       gap_2025_models=("gap25", "mean"))
     table["share"] = table["share"] / len(pick)
     print(table.sort_values("share", ascending=False).head(8).round(3).to_string(), "\n")
 

@@ -181,22 +181,23 @@ Steps 1–4 are done. Step 5 is in progress.
         - [x] **c. Recommend** (`models/recommend.py`, `CallRecommender`). Run `uv run python -m playcall.experiments.part2_recommend` (under a minute).
             - For each call, the expected objective = Σ over play types of P(type | pre-snap) × (P(success | call, type, situation) + 3 × P(explosive | call, type, situation)). Recommend the lowest among allowed calls: used 30+ times in that situation in 2024 (so no red zone coverage at midfield), and not "other" (bracket, prevent).
             - **Main objective: success + 3 × explosive** (`recommend.main_objective()`, decided 2026-12-16; see "Other objectives" below for why). Explosive = a pass of 16+ or another play of 12+ yards.
-            - Scored by the models' predicted success and explosive rates for the recommended call against the play type the offense actually ran, next to the defense's real call. P4 2025, BYU games left out, 55,905 plays (points; negative = better for the defense). Plain Cover 0 is never recommended (see "Rare calls" below):
+            - **The outcome models learn from 2022–2024** (`splits.part2_train`, 210,809 plays; decided 2026-12-16, see "More seasons" below). Part 1 still trains on 2024.
+            - **No call is recommended on more than 25% of plays** (`recommend.MAX_SHARE`; decided 2026-12-16, see "Cap" below). Without it, Cover 0 + blitz was 50% of the picks.
+            - Scored by the models' predicted success and explosive rates for the recommended call against the play type the offense actually ran, next to the defense's real call. P4 2025, BYU games left out, 55,905 plays (points; negative = better for the defense). Plain Cover 0 is never recommended:
 
                 | How the call is chosen | Success | Explosive | Objective (success + 3 × explosive) | Observed when matched: success / explosive |
                 |---|---|---|---|---|
-                | The defense's real calls (predicted 47.6% / 12.4%) | — | — | — | — |
-                | One common call everywhere (Cover 1) | −2.5 | +0.4 | −1.4 | −2.9 ± 0.7 / +0.5 ± 0.5 |
-                | Down + distance (no Part 1) | −3.1 | +0.2 | −2.6 | −3.5 ± 0.7 / −0.3 ± 0.5 |
-                | **Bayes net (Part 1 main)** | **−3.3** | **−0.0** | **−3.4** | −2.3 ± 0.7 / +0.4 ± 0.4 |
-                | Trees (best Part 1 reference) | −3.3 | −0.1 | −3.4 | −2.9 ± 0.6 / +0.4 ± 0.4 |
-                | Actual play type known (upper bound) | −4.2 | −0.4 | −5.4 | −4.0 ± 0.7 / −0.7 ± 0.4 |
+                | The defense's real calls (predicted 47.5% / 12.5%) | — | — | — | — |
+                | One call everywhere (Cover 0 + blitz, no cap) | −4.7 | +0.5 | −3.1 | −6.2 ± 1.0 / +0.7 ± 0.5 |
+                | Down + distance (no Part 1) | −1.8 | −0.6 | −3.5 | −0.9 ± 0.7 / −1.1 ± 0.5 |
+                | **Bayes net (Part 1 main)** | **−2.5** | **−0.5** | **−4.1** | −2.4 ± 0.7 / **−1.1 ± 0.4** |
+                | Trees (best Part 1 reference) | −2.5 | −0.5 | −4.1 | −2.4 ± 0.7 / −1.3 ± 0.4 |
+                | Actual play type known (upper bound) | −3.8 | −0.9 | −6.4 | −4.3 ± 0.7 / −1.8 ± 0.4 |
 
-            - **By the models' own prediction, each level of information helps:** choosing by situation beats one call by 1.2 objective points, and Part 1's Bayes net adds 0.8 more. But the honest check in step d doesn't confirm Part 1's part.
-            - The trees match the Bayes net (−3.4) and pick the same call 80% of the time; down + distance picks the same call 55% of the time.
-            - **The observed data agree on success, as an association:** when the real call matched the Bayes net's pick, the offense's success rate was 2.3 ± 0.7 points lower than in the same situations when it didn't, with no clear change in explosive plays (+0.4 ± 0.4). BYU 2025 (897 plays) is too small to tell (−4.0 ± 5.4 success).
-            - Recommended mix (Bayes net): Cover 0 + blitz 30%, Cover 1 28%, Cover 1 + blitz 16%, Cover 3 12%, red zone 6%, Cover 4 6%. The real mix leans on Cover 3 (20%), Cover 4 (16%) and Cover 3 + blitz (13%).
-            - With success rate alone as the objective, the picks are 97% man coverage (Cover 0 + blitz, Cover 1, Cover 1 + blitz): in the real data those calls go with 1.2 ± 0.5 points more explosive plays.
+            - **The observed data agree on both measures, as an association:** when the real call matched the Bayes net's pick, the offense's success rate was 2.4 ± 0.7 points lower and explosive plays 1.1 ± 0.4 points lower than in the same situations when it didn't. BYU 2025 (897 plays) is too small to tell.
+            - The trees match the Bayes net (−4.1) and pick the same call 78% of the time; down + distance picks the same call 55% of the time.
+            - **Recommended mix (Bayes net):** Cover 0 + blitz 25%, Cover 4 22%, Cover 6 + blitz 13%, Cover 1 12%, red zone 10%, Cover 4 + blitz 7%, Cover 1 + blitz 5%, Cover 2 man 4%. Real: Cover 3 20%, Cover 4 16%, Cover 3 + blitz 13%, Cover 1 10%, Cover 2 9%, Cover 1 + blitz 8%, Cover 0 + blitz 5%.
+            - With success rate alone as the objective (2024 training), the picks were 97% man coverage, and in the real data those calls went with 1.2 ± 0.5 points more explosive plays.
             - **Not explained by team quality:** adjusting the call effects for each defense's overall success allowed barely changes them (Cover 1 vs. dropback −11% → −9%), and how much man coverage a defense plays isn't related to how good it is (correlation −0.01 across 70 defenses).
             - **But the metric matters** (`part2_metrics.py`). On EPA and explosive plays, blitzes look worse than on success rate: Cover 0 + blitz vs. passes is −2.4 points of success but even on EPA, with +1.3 points more explosive passes; Cover 1 + blitz gives up +1.9 points more explosive plays against runs and passes. **Cover 1 without a blitz is good on all three against passes** (−4.3 success, −0.055 EPA, no more explosives). Cover 2 is bad on all three.
             - Limits: always calling the "best" call would be predictable, and offenses would adjust; the model has no game theory. And it's a model's prediction, not an observed result.
@@ -215,17 +216,17 @@ Steps 1–4 are done. Step 5 is in progress.
                 - **No objective's picks go with lower EPA in the real data** (all within ±0.03 of zero). The EPA objective doesn't beat the others even on EPA. Fewer successes but more big plays roughly cancel out in expected points.
                 - **Part 1 matters more with the explosive penalty** (by the models' own prediction, with plain Cover 0 still allowed; the honest check in step d doesn't confirm Part 1's part): with × 3, the Bayes net beats down + distance by 0.6 points of success and 0.009 EPA, vs. 0.3 points and 0.004 with success only. Balancing two outcomes depends more on whether a run or a pass is coming.
                 - **The × 3 penalty spreads the calls out:** Cover 0 + blitz 25%, Cover 1 23%, Cover 0 21%, Cover 3 11%, Cover 1 + blitz 10%, red zone 6%. Success-only is 97% man coverage; EPA-only is 55% Cover 1 + blitz.
-        - [x] **d. Evaluate on 2025** (`experiments/part2_evaluate.py`, under a minute). Success-model log loss and calibration are in step b; matched vs. not in step c. Numbers are for the main setting (plain Cover 0 never recommended).
-            - **The explosive-play model is calibrated too:** predicted 2.5% → actual 2.0%, 13.4% → 13.5%, 24.7% → 24.2%.
-            - **The exact call is unstable; the direction is stable.** Refit the outcome models on resampled 2024 games (10 bootstraps) and the recommended call stays the same on only 57% of plays (47–67%), but man vs. zone agrees on 79% and blitz vs. not on 83%. Many calls score nearly the same, so small noise changes the winner.
-            - **The predicted gains are inflated by picking the best estimate** (the optimizer's curse: the call with the best estimate is often the one whose effect is overestimated). Scored by the same models that chose the calls, the Bayes net's picks gain 3.4 objective points per play over the real calls; scored by outcome models fit on 2025 instead (independent estimates), **2.5 ± 0.02**. The noisier bootstrap refits claim even more (4.1).
-                - By recommended call, 2024-model vs. 2025-model gain: **Cover 0 + blitz 3.2 → 4.3 and Cover 1 3.8 → 3.2 hold up; Cover 1 + blitz 3.6 → 0.1, Cover 3 2.8 → 0.4 and Cover 4 2.5 → 0.7 don't.**
-            - **The honest check can't confirm that Part 1 helps Part 2.** Scored by the 2025 models, the Bayes net's picks gain 2.52, down + distance's 2.90, and even picks made knowing the actual play type only 2.93. So the play-type-specific call effects learned from 2024 (which call is best against a pass vs. a run) mostly didn't repeat in 2025, and Part 1 can't add what they don't carry. By the models' own prediction Part 1 adds 0.8; one checking season can't tell which is right (see "Rare calls").
-            - **BYU vs. other defenses** (2024 models, 69 defenses with 300+ plays in 2025): BYU's average gap to the recommendation is 3.22 points per play, closer than 72% of defenses (median 3.38, range 2.40–4.36). BYU's call matched the recommendation on 14.2% of plays (median 11.8%).
-            - **Where BYU differs most** (PFF charting terms; summed predicted gap over BYU's 897 plays):
-                - Likely passes (Part 1's P(pass) 70%+, 272 plays, 4.2 per play): BYU's most common call is Cover 4 (15%), the recommendation Cover 1 (67%). Cover 1 held up on 2025, so this is the most trustworthy suggestion.
-                - 1st & 10 (313 plays, 3.4 per play): BYU's most common call is Cover 1 (23%), the recommendation Cover 1 + blitz (41%), a call that didn't hold up on 2025. So this gap is probably overstated.
-                - Biggest swaps: Cover 3 + blitz → Cover 1 (37 plays, 6.5 per play), Cover 3 → Cover 1 (59, 3.1), Cover 1 + blitz → Cover 1 (31, 5.6), Cover 4 → Cover 1 (51, 3.3), Cover 2 → Cover 1 (18, 9.0).
+        - [x] **d. Evaluate on 2025** (`experiments/part2_evaluate.py`, under a minute). Success-model log loss and calibration are in step b; matched vs. not in step c. Main setting: outcome models learned from 2022–2024, plain Cover 0 never recommended, no call on more than 25% of plays.
+            - **The explosive-play model is calibrated:** predicted 2.1% → actual 1.9%, 13.4% → 13.5%, 24.5% → 23.5%.
+            - **The exact call is unstable; blitz vs. not is stable.** Refit the outcome models on resampled 2022–2024 games (10 bootstraps): the recommended call stays the same on 58% of plays (46–73%), man vs. zone on 74%, blitz vs. not on 86%.
+            - **The predicted gains are inflated by picking the best estimate** (the optimizer's curse). Scored by the models that chose the calls, the Bayes net's picks gain 4.1 objective points per play over the real calls; scored by outcome models fit on 2025 (independent estimates), **2.1 ± 0.02**. The noisier bootstrap refits claim 4.8.
+                - By recommended call, training-model vs. 2025-model gain: **Cover 0 + blitz 4.9 → 4.6 and Cover 1 3.6 → 3.9 hold up**, red zone 6.3 → 2.7 and Cover 1 + blitz 3.7 → 1.7 partly; **Cover 4 3.1 → 0.5, Cover 6 + blitz 3.7 → 0.4, Cover 4 + blitz 3.2 → 0.3 and Cover 2 man 3.8 → −1.2 don't.** With Cover 0 + blitz capped, the calls that fill the rest are about as good as what defenses already call.
+            - **Part 1 clearly helps on the honest grade:** the Bayes net's picks gain 2.12, down + distance's 1.60 (**+0.53 ± 0.01**), and picks made knowing the actual play type 3.30 (+1.70). So the Bayes net gets about 31% of what a perfect Part 1 could add. With the cap, the strong calls are rationed, and Part 1 decides where to spend them: Cover 0 + blitz goes mostly to likely runs.
+            - **BYU vs. other defenses** (training models, 69 defenses with 300+ plays in 2025): BYU's average gap to the recommendation is 3.88 points per play, closer than 64% of defenses (median 4.06, range 3.10–5.04). BYU's call matched the recommendation on 10.1% of plays (median 10.2%).
+            - **Where BYU differs most** (PFF charting terms; summed predicted gap over BYU's 897 plays; the cap applies across BYU's plays):
+                - Likely runs (Part 1's P(pass) under 30%, 298 plays, 4.8 per play): BYU's most common call is Cover 1 (23%), the recommendation Cover 0 + blitz (54%). Cover 0 + blitz held up on 2025.
+                - Likely passes (P(pass) 70%+, 272 plays, 3.7 per play): BYU's most common call is Cover 4 (15%), the recommendation Cover 1 (41%). Cover 1 held up too.
+                - Biggest swaps: Cover 3 → Cover 0 + blitz (53 plays, 6.2 per play), Cover 1 → Cover 0 + blitz (38, 6.5), Cover 4 → Cover 0 + blitz (36, 4.8). Swaps to Cover 4 or Cover 6 + blitz carry the caveat above.
             - Caveats: model-based, the call effects are associations (step b), and the BYU sample is small.
         - [x] **Rare calls** (`experiments/part2_rare_calls.py`, under a minute). Can rarely used calls like plain Cover 0 be stopped from winning on lucky estimates?
             - **Bug fixed:** in a situation where no call had been used 30+ times (1.7% of plays, e.g. 4th & long in the red zone), every call was ruled out and plain Cover 0, the first in the list, won by default. Now such situations allow their most used calls. That alone moves plain Cover 0 from 21% to 19% of the picks; honest gain 2.30 → 2.32.
@@ -245,6 +246,18 @@ Steps 1–4 are done. Step 5 is in progress.
                 | **2022–2024** | **2.90** | 2.79 | **+0.11 ± 0.01** | +0.92 |
 
             - **With three seasons, Part 1's contribution shows up on the honest grade** (+0.11), and knowing the play type is worth +0.9: the pass-vs-run call effects learned from several seasons carry over to 2025, where one season's didn't. The Bayes net captures about 12% of what a perfect Part 1 could add.
+        - [x] **Cap** (`experiments/part2_cap.py`, under a minute). Uncapped, the recommender called Cover 0 + blitz on 50% of plays; real defenses use it 5% of the time, and their most used call (Cover 3) is about 20%. A defense that predictable would get exploited, which the models can't see. `CallRecommender(max_share=...)`: a call over the cap keeps the plays where it beats the next best call by the most; the rest move to their next best call.
+
+            | Cap | Honest gain | Part 1 adds | Knowing the play type adds | Most recommended |
+            |---|---|---|---|---|
+            | None | 2.90 | +0.11 | +0.92 | Cover 0 + blitz 50%, Cover 4 16%, Cover 1 10% |
+            | 30% | 2.29 | +0.55 | +1.84 | Cover 0 + blitz 30%, Cover 4 21%, Cover 1 11% |
+            | **25%** | **2.12** | **+0.53** | +1.70 | Cover 0 + blitz 25%, Cover 4 22%, Cover 6 + blitz 13% |
+            | 20% | 1.96 | +0.55 | +1.66 | Cover 0 + blitz 20%, Cover 4 20%, Cover 6 + blitz 15% |
+
+            - **The cap costs honest gain** (2.90 → 2.12 at 25%): the calls that replace Cover 0 + blitz don't hold up as well. But the uncapped gain ignores that offenses would adjust to a defense that blitzes half the time.
+            - **With a cap, Part 1 matters about five times as much** (+0.53 vs. +0.11): rationing the strong calls makes *where* to use them the key choice, and that depends on whether a run or a pass is coming.
+            - **Decided (2026-12-16): cap at 25%**, just above real defenses' most used call.
         - [ ] **e. Write it up** with calls named only by PFF charting (Cover 3, blitz), never BYU's call names.
 - [ ] **7. Final test on 2026,** run once at the end
 - [ ] **8. Write up and present,** with opponent and call names anonymized
@@ -285,6 +298,8 @@ Steps 1–4 are done. Step 5 is in progress.
 - **Logistic regression is a reference, not the main model** (2026-12-11). It's only slightly better, and the project is about Bayes nets and DBNs. It's reported to show how close the net gets.
 - **Code layout** (2026-12-16): `src/playcall/` is split into `data/` (loading, cleaning, `splits.py`), `features/`, `models/` (fit/predict only) and `experiments/` (one script per question, run with `python -m playcall.experiments.<name>`). Model files no longer hold experiment code.
 - **Libraries for the reference models, by hand for the compared ones** (2026-12-16). Logistic regression uses scikit-learn and gradient-boosted trees use LightGBM. The baseline, Bayes net, DBN and offense node stay hand-built: they're what the project compares, and scikit-learn has no general Bayes net or DBN.
+- **No call is recommended on more than 25% of plays** (2026-12-16). Uncapped, the recommender blitzed with Cover 0 on half of all plays. The cap lowers the honest gain (2.9 → 2.1) but is realistic, and Part 1 then adds +0.53 instead of +0.11.
+- **Part 2's outcome models learn from 2022–2024** (2026-12-16). Three seasons of call effects carry over to 2025 much better than one: honest gain 2.9 vs. 2.5, and Part 1's contribution turns positive. Part 1 still trains on 2024.
 - **Part 2's main objective is success + 3 × explosive plays** (2026-12-16). Success rate alone recommends almost only man coverage and blitzes, which go with more explosive plays; expected points is too noisy per play to learn call effects from. With the × 3 penalty, the picks improve both success and explosive rates and the call mix is realistic. Plain Cover 0 is never recommended (its 2024 estimate didn't hold up). Success-only and expected-points results are reported next to it.
 - **Part 2 calls come from PFF's charting** (Option A, 2026-12-16): coverage family × blitz, with the defensive package as part of the situation. PFF charts every P4 game the same way (about 170k plays), while BYU's own call tags cover about 2,500 plays and changed names in 2026.
 - **Main Part 1 model so far: Bayes net (`MAIN_STRUCTURE`) + offense node by look** (2026-12-11; distance buckets and quarter added 2026-12-16). That's `team.MAIN`: backset > formation, nested, s2 = 50. The DBN is kept as the compared model the project plan calls for.

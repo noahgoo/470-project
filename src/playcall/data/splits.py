@@ -9,6 +9,13 @@
 - val: BYU's 2025 games with the staff's labels, indexed by play_id. Reported,
   but too small (898 plays) to choose between close models.
 
+Part 2 (defensive calls):
+- part2_train: plays with a charted call from PART2_SEASONS (2022-2024), every
+  game with a P4 team. Three seasons of call effects carry over to 2025 better
+  than one (experiments/part2_seasons.py).
+- part2_check: 2025 plays with a call, BYU's games left out, for grading
+  recommendations with independently fit outcome models.
+
 2026 is the test season and isn't loaded here.
 """
 
@@ -21,18 +28,28 @@ from playcall.data.pff import load_pff_plays, with_staff_labels
 from playcall.data.pff_download import P4_TEAMS
 from playcall.evaluate import compare, score
 
+PART2_SEASONS = (2022, 2023, 2024)
 PICK_NAME = "P4 2025, BYU games left out (PFF-rule labels)"
 VAL_NAME = "BYU 2025 (staff labels)"
 
 
 @dataclass(frozen=True)
 class Splits:
-    pff: pd.DataFrame  # every PFF play, every offense, 2024-2026
+    pff: pd.DataFrame  # every PFF play, every offense, 2022-2026
     byu: pd.DataFrame  # BYU's games: PFF API inputs, staff labels
     train: pd.DataFrame
     season: pd.DataFrame
     pick: pd.DataFrame
     val: pd.DataFrame
+
+    @property
+    def part2_train(self) -> pd.DataFrame:
+        return self.pff[self.pff["season"].isin(PART2_SEASONS) & self.pff["call"].notna()]
+
+    @property
+    def part2_check(self) -> pd.DataFrame:
+        pff = self.pff
+        return pff[(pff["season"] == 2025) & pff["call"].notna() & ~pff["game_id"].isin(self.byu["game_id"])]
 
     def pick_loss(self, probs: pd.DataFrame) -> float:
         """7-type log loss on the pick set. `probs` covers `season` (or at least `pick`)."""

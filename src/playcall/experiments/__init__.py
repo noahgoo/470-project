@@ -28,4 +28,5 @@ Part 2 (defensive calls, from PFF charting):
 - part2_evaluate: calibration, stability, an honest (2025-fit) gain, and BYU's 2025 defense.
 - part2_rare_calls: can rarely used calls be stopped from winning on lucky estimates?
 - part2_seasons: call effects season by season (2022-2025), and learning them from 2022-2024.
+- part2_cap: cap how often one call can be recommended (MAX_SHARE).
 """
