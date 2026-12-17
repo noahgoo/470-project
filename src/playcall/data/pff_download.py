@@ -1,4 +1,4 @@
-"""Download PFF play-by-play for every game with a P4 team, 2024-2026.
+"""Download PFF play-by-play for every game with a P4 team, 2022-2026.
 
     uv run python -m playcall.data.pff_download --limit 20   # a test batch
     uv run python -m playcall.data.pff_download              # everything left
@@ -18,13 +18,17 @@ per account, shared by every key and browser session on that account
 - On a server error (5xx): back off and retry at most MAX_RETRIES times, then stop.
 - Tokens last 60 minutes; it logs in again before they expire.
 
-The API key is read from Secret Manager at run time and kept in memory only.
-It is never printed, logged or written to disk.
+The API key comes from the PFF_API_KEY environment variable if it's set, and
+otherwise from Secret Manager at run time. It's kept in memory only: never
+printed, logged or written to disk.
+
+    uv run python -m playcall.data.pff_download --seasons 2022 2023   # other seasons
 """
 
 import argparse
 import gzip
 import json
+import os
 import subprocess
 import time
 import urllib.error
@@ -35,7 +39,7 @@ from playcall.data.hub import PROJECT_ROOT
 
 API = "https://api.profootballfocus.com"
 OUT_DIR = PROJECT_ROOT / "data" / "raw" / "pff"
-SEASONS = (2024, 2025, 2026)
+SEASONS = (2022, 2023, 2024, 2025, 2026)  # 2022-2023: Part 2 training only (Part 1 trains on 2024)
 
 PAUSE_SECONDS = 2.0
 LOW_REMAINING = 40  # out of 100 reads a minute; below this, wait for the reset
@@ -44,7 +48,8 @@ MAX_WAIT_SECONDS = 300
 TOKEN_LIFETIME_SECONDS = 50 * 60  # tokens last 60 min; renew early
 USER_AGENT = "playcall-downloader/0.1"
 
-# PFF team codes for the 68 P4 programs (ACC, Big Ten, Big 12, SEC + Notre Dame).
+# PFF team codes for the 68 P4 programs (ACC, Big Ten, Big 12, SEC + Notre Dame), as of 2024.
+# For 2022-2023 this is the same set of programs, not those years' conferences.
 # Checked against each team's PFF schedule. Note SMU is TXMU in PFF; the
 # BigQuery fbs_teams table's TXSO is a different (non-P4) school.
 P4_TEAMS = frozenset(
@@ -63,6 +68,8 @@ class StopDownload(Exception):
 
 
 def _api_key() -> str:
+    if os.environ.get("PFF_API_KEY"):
+        return os.environ["PFF_API_KEY"].strip()
     return subprocess.run(
         ["gcloud", "secrets", "versions", "access", "latest", "--secret=PFF_API_KEY", "--project=delivernil"],
         check=True,
@@ -179,10 +186,10 @@ def _progress(done: int, total: int, plays: int, start: float, last: str) -> Non
     print(line, end="", flush=True)
 
 
-def main(limit: int | None) -> None:
+def main(limit: int | None, seasons=SEASONS) -> None:
     client = Client()
     todo = []
-    for season in SEASONS:
+    for season in seasons:
         games = p4_games(game_list(client, season))
         missing = [g for g in games if not game_path(season, g["id"]).exists()]
         print(f"{season}: {len(games)} P4 games, {len(games) - len(missing)} already saved, {len(missing)} to go")
@@ -213,4 +220,6 @@ def main(limit: int | None) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--limit", type=int, help="download at most this many games")
-    main(parser.parse_args().limit)
+    parser.add_argument("--seasons", type=int, nargs="+", default=list(SEASONS), help="seasons to download")
+    args = parser.parse_args()
+    main(args.limit, tuple(args.seasons))

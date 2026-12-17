@@ -41,9 +41,9 @@ Start with [docs/project-guide.md](docs/project-guide.md) for the plan and statu
 Notes:
 
 - `data/raw/`: Hub Pro exports, one CSV per game (`24_01_BYU_D_vs_<Opponent>.csv`). Gitignored.
-- `data/raw/pff/<season>/<game_id>.json.gz`: PFF API play-by-play for every game with a P4 team, 2024–2026 (1,532 games). `uv run python -m playcall.data.pff_download` fetches anything missing. Gitignored.
+- `data/raw/pff/<season>/<game_id>.json.gz`: PFF API play-by-play for every game with a P4 team (today's 68 P4 programs), 2022–2026. `uv run python -m playcall.data.pff_download` fetches anything missing (`--seasons` to pick seasons). Gitignored. 2022–2023 are for Part 2 training only; Part 1 still trains on 2024.
     - PFF's limit is 100 reads/min per account, shared with everyone on it. The downloader paces itself to 1 request every 2 s and stops on a 429.
-    - The API key comes from Secret Manager (`PFF_API_KEY`, project `delivernil`) at run time. Never print it or write it to disk.
+    - The API key comes from the `PFF_API_KEY` environment variable, or else Secret Manager (`PFF_API_KEY`, project `delivernil`), at run time. Never print it or write it to disk. In T3, get it with a `request_secret` file and pass `PFF_API_KEY="$(cat <file>)"` to the command.
     - No staff tags (`Play Code`, `CALL`, `COVER`) in PFF data; those exist only in the Hub Pro exports.
 - 3 pre-snap inputs exist only in PFF API data: `jet_motion`, `te_alignment`, `ol_stance` (`pff.PFF_ONLY_FEATURES`). Hub Pro experiments skip structures that use them (`bayes_net.needs_pff`).
 - Make model choices on P4 2025 (BYU games left out). BYU 2025 has only 898 plays (log loss ±0.036), too few to separate close models.

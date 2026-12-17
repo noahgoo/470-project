@@ -9,8 +9,8 @@ model (success.py). The recommendation is the call with the lowest expected
 success, among the allowed calls:
 - used at least MIN_PLAYS times in that situation in training (so red zone
   coverage isn't recommended at midfield, and every call is one defenses
-  actually play there), and
-- not in EXCLUDED ("Other" is bracket, prevent and miscellaneous, not a call family).
+  actually play there; see allowed() for situations where no call is), and
+- not in EXCLUDED ("Other" isn't a call family; plain Cover 0 didn't hold up).
 
 Other objectives: pass several (model, weight) terms and the recommender
 minimizes the weighted sum of their expected values, e.g.
@@ -27,16 +27,21 @@ from playcall.models.success import MAIN as SUCCESS_MAIN
 from playcall.models.success import SuccessModel
 
 MIN_PLAYS = 30
-EXCLUDED = ["Other", "Other + blitz"]
+# "Other" is bracket, prevent and miscellaneous, not a call family. Plain Cover 0
+# (man coverage, no deep safety, no blitz) is rare and its 2024 estimate didn't
+# hold up in 2025; leaving it out gives the best honest gain (experiments/part2_rare_calls.py).
+EXCLUDED = ["Other", "Other + blitz", "Cover 0"]
 # The main objective: P(success) + 3 x P(explosive play) (picked in experiments/part2_objectives.py).
 # Success rate alone recommends almost only man coverage and goes with more explosive plays.
 EXPLOSIVE_WEIGHT = 3.0
 
 
-def main_objective(train: pd.DataFrame) -> list[tuple[SuccessModel, float]]:
-    """The main objective's (model, weight) terms, fitted on `train` (plays with a call)."""
-    success = SuccessModel(**SUCCESS_MAIN).fit(train)
-    explosive = SuccessModel(**SUCCESS_MAIN, outcome="explosive").fit(train)
+def main_objective(train: pd.DataFrame, **settings) -> list[tuple[SuccessModel, float]]:
+    """The main objective's (model, weight) terms, fitted on `train` (plays with a call).
+    `settings` override success.MAIN for both models (e.g. k_ratio)."""
+    kw = {**SUCCESS_MAIN, **settings}
+    success = SuccessModel(**kw).fit(train)
+    explosive = SuccessModel(**kw, outcome="explosive").fit(train)
     return [(success, 1.0), (explosive, EXPLOSIVE_WEIGHT)]
 
 
@@ -54,9 +59,18 @@ class CallRecommender:
         self.excluded = excluded
 
     def allowed(self, plays: pd.DataFrame) -> np.ndarray:
-        """plays x calls: which calls may be recommended on each play."""
-        ok = self.success.plays_cs[:, self.success.situation_index(plays)].T >= self.min_plays
-        ok[:, [CALLS.index(c) for c in self.excluded]] = False
+        """plays x calls: which calls may be recommended on each play.
+
+        A situation where no call reaches min_plays (rare spots like 4th & 11+ in
+        the red zone) allows its most used calls instead: those used at least half
+        as often as the top one. (Before this, no call was allowed there and the
+        first call in CALLS, plain Cover 0, won by default.)
+        """
+        counts = self.success.plays_cs[:, self.success.situation_index(plays)].T.copy()
+        counts[:, [CALLS.index(c) for c in self.excluded]] = -1
+        ok = counts >= self.min_plays
+        none = ~ok.any(axis=1)
+        ok[none] = counts[none] >= 0.5 * counts[none].max(axis=1, keepdims=True)
         return ok
 
     def expected(self, plays: pd.DataFrame, type_probs: pd.DataFrame) -> np.ndarray:
